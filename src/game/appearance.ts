@@ -5627,6 +5627,10 @@ export class Dresser {
         : -1;
     const shoes = shoeMeshFor(this.body, this.look);
     const under = this.underwearOn();
+    // Legwear up over her hips (tights, leggings) hides her briefs' drawing: it's all under them, and the patch,
+    // lifted clear of her vulva and mound, stood out through the tight cloth at her crotch as white blotches. The top
+    // band is never sheer (sheerOf), so nothing of them would show anyway; pulled down, they show again.
+    const briefsHidden = legwear !== null && legwear.bands.includes(HOSE_BANDS[0]) && !stockingsOff;
     // Putting on or taking off her bra holds her nipples flat or lets them stand.
     if (under.nipplesCovered !== this.nipplesHeld) this.reshapeNipples();
     // Her vulva shows once nothing covers it; it rises from the skin as it shows and lies flat again as it's covered.
@@ -5704,9 +5708,9 @@ export class Dresser {
       }
       if (slot.part === "Body" && slot.original.name === LINGERIE_MATERIAL) {
         // Whatever styles she has on that aren't painted on her body, in their swatches' colours; her bra not while
-        // a top that hides it is on (see OutfitDef.hidesBra).
+        // a top that hides it is on (see OutfitDef.hidesBra), her briefs not under legwear over her hips.
         const top = under.topOn && !this.braHiddenByTop() ? under.top : null;
-        const bottom = under.bottomOn ? under.bottom : null;
+        const bottom = under.bottomOn && !briefsHidden ? under.bottom : null;
         slot.mesh.visible = top !== null || bottom !== null;
         const colorOf = (name: string) => {
           const painted = this.slots.find((s) => s.part === "Body" && s.original.name === name);

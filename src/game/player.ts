@@ -1222,6 +1222,11 @@ export class Sibling {
     return this.stride;
   }
 
+  /** How much she's moving, 0 (still) to 1 (walking or running), eased: the camera's step sway follows it. */
+  get moveAmount(): number {
+    return this.swing;
+  }
+
   /** How much she's running, 0 (walking or still) to 1, eased as her stride changes: the run camera follows it. */
   get runAmount(): number {
     return this.running;

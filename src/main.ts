@@ -20,6 +20,7 @@ import { loadPaint } from "./game/paint";
 import { loadFaceKeys } from "./game/facekeys";
 import { loadCrotchKeys } from "./game/crotchkeys";
 import { unpackModel } from "./game/unpack";
+import { warmShaders } from "./game/portraits";
 import { OutfitFiles, outfitListOf } from "./game/outfitfiles";
 import { outfitOf, startLook } from "./game/appearance";
 import { PALETTES, townLook } from "./game/palettes";
@@ -235,7 +236,15 @@ async function start(): Promise<void> {
   // freezing the first frame with nothing on screen to say why.
   loading.show("shaders", 0);
   await nextPaint();
-  await renderer.compileAsync(scene, camera);
+  // Compiled as the room is drawn: off screen, into the retro pipeline's own target (warmShaders), not for the page,
+  // which builds other versions of every shader and left the real ones to stall the first frames.
+  const warmStart = performance.now();
+  await warmShaders(renderer, scene, camera);
+  if (import.meta.env.DEV) console.info(`[load] room shaders: ${Math.round(performance.now() - warmStart)} ms`);
+  // And every sort of guest, in the room and on the talk portraits' stage, so none stalls the game coming in through
+  // the door or at their first line (Game.preloadGuests).
+  await game.preloadGuests((share) => loading.show("shaders", 0.2 + 0.6 * share), nextPaint);
+  loading.show("shaders", 1);
 
   let last = performance.now();
   let elapsed = 0;
@@ -246,7 +255,7 @@ async function start(): Promise<void> {
     elapsed += dt;
 
     viewMode.handleKeys(input);
-    viewMode.steer();
+    viewMode.steer(dt);
     game.update(dt);
     world.update(elapsed);
     lighting.setSky(game.outdoors);

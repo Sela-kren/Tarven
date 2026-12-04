@@ -1,6 +1,7 @@
 import {
   AmbientLight,
   type Bone,
+  type Camera,
   Box3,
   Color,
   DirectionalLight,
@@ -90,35 +91,93 @@ export function warmPortrait(renderer: WebGLRenderer, character: Object3D): Prom
 }
 
 /**
+ * Compiles, in the background, the shaders a batch of models need both in the room (under `room`'s lights, drawn off
+ * screen as the retro pipeline draws it) and on the portrait's stage, without adding them to either. Used while the
+ * game loads (Game.preloadGuests), so guests coming in through the door, and their first lines, find their shaders
+ * built instead of stalling the game while the GPU builds them. Resolves when they're ready, or after `timeout` ms.
+ */
+export function warmModels(
+  renderer: WebGLRenderer, models: Object3D, room: Scene, roomCamera: Camera, timeout = 15000,
+): Promise<unknown> {
+  warmTarget ??= new WebGLRenderTarget(1, 1);
+  const previous = renderer.getRenderTarget();
+  renderer.setRenderTarget(warmTarget);
+  try {
+    const done = Promise.all([
+      renderer.compileAsync(models, roomCamera, room).catch(() => undefined),
+      renderer.compileAsync(models, portraitCamera(), portraitStage()).catch(() => undefined),
+    ]);
+    return Promise.race([done, new Promise((resolve) => setTimeout(resolve, timeout))]);
+  } finally {
+    renderer.setRenderTarget(previous);
+  }
+}
+
+/**
  * Renders a character from the knees up as a visual novel standing sprite: lit from the front,
  * transparent behind. `turn` angles the body towards the middle of the screen.
+ *
+ * Two things kept it from stalling the game (2026-11-23). The character itself is drawn, stood on the portrait's
+ * stage for this one draw and put back as it was, rather than a copy of it: copying her whole model (every outfit and
+ * hairstyle she isn't wearing, 700-odd parts) took 20-40 ms. And the picture is read back in the background: the
+ * canvas comes back at once and is painted a frame or two later, when the GPU has it, instead of the game waiting on
+ * the GPU (readRenderTargetPixels). Portraits are drawn ahead of when they're shown (Game.preparePortraits).
  */
 export function renderPortrait(renderer: WebGLRenderer, character: Object3D, turn: number): HTMLCanvasElement {
   const scene = portraitStage();
-
-  const model = cloneSkinned(character);
-  model.position.set(0, 0, 0);
-  // The model faces -Z at rest; turn it round to face the camera.
-  model.rotation.set(0, Math.PI + turn, 0);
-  model.visible = true;
-  scene.add(model);
-
   const camera = portraitCamera();
+
+  // Onto the stage for this draw: where it stood, how it faced, whether it showed, and its place among its parent's
+  // children, all put back after.
+  const parent = character.parent;
+  const place = parent ? parent.children.indexOf(character) : -1;
+  const position = character.position.clone();
+  const rotation = character.rotation.clone();
+  const visible = character.visible;
+  character.position.set(0, 0, 0);
+  // The model faces -Z at rest; turn it round to face the camera.
+  character.rotation.set(0, Math.PI + turn, 0);
+  character.visible = true;
+  scene.add(character);
 
   const target = new WebGLRenderTarget(WIDTH, HEIGHT);
   const previousColor = renderer.getClearColor(new Color());
   const previousAlpha = renderer.getClearAlpha();
-  renderer.setRenderTarget(target);
-  renderer.setClearColor(0x000000, 0);
-  renderer.clear();
-  renderer.render(scene, camera);
+  const previousTarget = renderer.getRenderTarget();
+  try {
+    renderer.setRenderTarget(target);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(scene, camera);
+  } finally {
+    renderer.setRenderTarget(previousTarget);
+    renderer.setClearColor(previousColor, previousAlpha);
+    scene.remove(character);
+    character.position.copy(position);
+    character.rotation.copy(rotation);
+    character.visible = visible;
+    if (parent) {
+      parent.add(character);
+      parent.children.splice(parent.children.indexOf(character), 1);
+      parent.children.splice(place, 0, character);
+    }
+    character.updateMatrixWorld(true);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
   const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
-  renderer.readRenderTargetPixels(target, 0, 0, WIDTH, HEIGHT, pixels);
-  renderer.setRenderTarget(null);
-  renderer.setClearColor(previousColor, previousAlpha);
-  target.dispose();
-  freeSkeletons(model);
-  return ditheredCanvas(pixels, WIDTH, HEIGHT);
+  renderer
+    .readRenderTargetPixelsAsync(target, 0, 0, WIDTH, HEIGHT, pixels)
+    .then(() => ditherInto(canvas, pixels))
+    .catch(() => {
+      // The GPU couldn't hand it back in the background: read it the waiting way instead.
+      renderer.readRenderTargetPixels(target, 0, 0, WIDTH, HEIGHT, pixels);
+      ditherInto(canvas, pixels);
+    })
+    .finally(() => target.dispose());
+  return canvas;
 }
 
 /**
@@ -173,6 +232,13 @@ function ditheredCanvas(pixels: Uint8Array, width: number, height: number): HTML
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
+  ditherInto(canvas, pixels);
+  return canvas;
+}
+
+/** Paints a GPU read-back (bottom row first) into `canvas`, at its size, dithered to the game's colours. */
+function ditherInto(canvas: HTMLCanvasElement, pixels: Uint8Array): void {
+  const { width, height } = canvas;
   const ctx = canvas.getContext("2d")!;
   const image = ctx.createImageData(width, height);
   for (let y = 0; y < height; y++) {
@@ -190,5 +256,6 @@ function ditheredCanvas(pixels: Uint8Array, width: number, height: number): HTML
     }
   }
   ctx.putImageData(image, 0, 0);
-  return canvas;
+  // Painted: whoever copies from it (the status card's face) can now (statuscard.ts).
+  canvas.dataset.painted = "1";
 }

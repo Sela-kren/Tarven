@@ -258,7 +258,9 @@ export class StatusCard {
   }
 
   update(s: StatusState): void {
-    if (s.portrait !== this.portrait) {
+    // A portrait read back in the background is blank for a frame or two (portraits.ts): copied once it's painted.
+    const ready = !s.portrait || s.portrait.dataset.painted === "1";
+    if (s.portrait !== this.portrait && ready) {
       this.portrait = s.portrait;
       const ctx = this.face.getContext("2d");
       if (ctx) {

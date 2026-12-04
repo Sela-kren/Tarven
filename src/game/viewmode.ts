@@ -45,6 +45,26 @@ const RUN_EASE_OUT = 3;
  * there leaves more room on her left, and then it slides across (SHOULDER_SWAP_RATE a second).
  */
 const THIRD_SHOULDER = 0.55;
+/**
+ * The RDR2 feel (2026-12-04, the user's refs): the camera is carried, not bolted to her.
+ * - It trails her: its pivot follows her across the floor on a smooth spring (FOLLOW_TIME seconds; FOLLOW_TIME_RUN running),
+ *   so she pulls a little ahead as she sets off and it catches up as she stops (at a steady pace it trails her by
+ *   her speed times FOLLOW_TIME: about 26 cm walking, 42 cm running); FOLLOW_MAX only catches a sudden jump.
+ *   A spring (not a plain ease) so the camera's speed never jumps: no jolt as she starts or stops.
+ * - It rides her own bounce: a share of her head's real rise and fall (BOB_KEPT), so it's in step with her feet.
+ *   (A made-up sway on its own rhythm was tried first and fought her stride, 2026-12-04.)
+ * - It drifts back behind her: moving, with the mouse left alone RECENTER_DELAY seconds, it turns slowly to the way
+ *   she's heading (RECENTER_RATE) and its tilt back to level (only when she heads within RECENTER_SPAN of the way it
+ *   looks, so it doesn't swing round when she runs at it).
+ * - Running, it also drops a little (RUN_DROP), on top of easing back and widening.
+ */
+const FOLLOW_TIME = 0.08;
+const FOLLOW_TIME_RUN = 0.08;
+const FOLLOW_MAX = 0.6;
+const RECENTER_DELAY = 2;
+const RECENTER_RATE = 0.6;
+const RECENTER_SPAN = 1.1;
+const RUN_DROP = 0.08;
 const SHOULDER_SWAP_RATE = 4;
 /** How thick the camera is for the room's real shapes (camcollide.ts), metres. */
 const CAMERA_RADIUS = 0.2;
@@ -66,7 +86,7 @@ const EYE_AHEAD = 0.11;
  * this much of the head's bob (none in third person, a little in first so walking still feels like walking).
  */
 const EYE_EASE_RATE = 3;
-const BOB_KEPT: Record<ViewName, number> = { top: 0, third: 0, first: 0.3 };
+const BOB_KEPT: Record<ViewName, number> = { top: 0, third: 0.35, first: 0.3 };
 /** Mouse look: radians per pixel moved with the pointer taken, and per pixel dragged; how far up and down it may look. */
 const MOUSE_LOOK = 0.0025;
 const DRAG_LOOK = 0.005;
@@ -102,6 +122,20 @@ export class MouseSpikes {
 const SPIKE_PIXELS = 120;
 const SPIKE_RATIO = 4;
 const SPIKE_MEMORY_MS = 100;
+
+/**
+ * A critically damped spring from `from` toward `to` (Game Programming Gems 4, as Unity's SmoothDamp): about `time`
+ * seconds to get there, its speed carried in `velocity` and never jumping. Returns the new value and speed.
+ */
+function smoothDamp(from: number, to: number, velocity: number, time: number, dt: number): [number, number] {
+  const omega = 2 / Math.max(1e-4, time);
+  const x = omega * dt;
+  const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const change = from - to;
+  const temp = (velocity + omega * change) * dt;
+  const v = (velocity - omega * temp) * decay;
+  return [to + (change + temp) * decay, v];
+}
 
 function loadView(): ViewName {
   try {
@@ -143,6 +177,10 @@ export class ViewMode {
   private readonly lookAt = new Vector3();
   /** How far into the run camera it is, 0 to 1 (RUN_PULLBACK, RUN_WIDEN). */
   private rush = 0;
+  /** Where the camera's pivot has got to across the floor, trailing her (FOLLOW_RATE); null to start on her. */
+  private follow: { x: number; z: number; vx: number; vz: number } | null = null;
+  /** Seconds since the mouse last turned the camera (RECENTER_DELAY). */
+  private sinceLook = 0;
 
   constructor(
     private readonly camera: PerspectiveCamera,
@@ -214,6 +252,7 @@ export class ViewMode {
 
   private look(dx: number, dy: number, rate: number): void {
     if (!this.active) return;
+    if (dx !== 0 || dy !== 0) this.sinceLook = 0;
     this.yaw -= dx * rate;
     this.pitch = MathUtils.clamp(this.pitch - dy * rate, -PITCH_LIMIT, PITCH_LIMIT);
   }
@@ -246,7 +285,7 @@ export class ViewMode {
   }
 
   /** Before game.update: tells the walk which way the camera looks. */
-  steer(): void {
+  steer(dt: number): void {
     const { moveView } = this.game;
     if (!this.active) {
       moveView.yaw = 0;
@@ -261,11 +300,26 @@ export class ViewMode {
       // Start behind her, looking the way she faces.
       this.yaw = this.game.player.facing;
       this.eyeHeight = null;
+      this.follow = null;
       this.fresh = false;
     }
+    if (this.view === "third") this.recenter(dt);
     moveView.yaw = this.yaw;
     moveView.faceView = this.view === "first";
     moveView.gentleTurn = this.view === "third";
+  }
+
+  /** Third person: moving with the mouse left alone, the camera drifts round behind her and its tilt back to level. */
+  private recenter(dt: number): void {
+    this.sinceLook += dt;
+    const player = this.game.player;
+    const moving = player.moveAmount;
+    if (this.sinceLook < RECENTER_DELAY || moving < 0.5) return;
+    const off = Math.atan2(Math.sin(player.facing - this.yaw), Math.cos(player.facing - this.yaw));
+    if (Math.abs(off) > RECENTER_SPAN) return;
+    const ease = 1 - Math.exp(-RECENTER_RATE * moving * dt);
+    this.yaw += off * ease;
+    this.pitch += (DEFAULT_PITCH.third - this.pitch) * ease * 0.5;
   }
 
   /** After game.update: places the camera. Returns false when the top view (main.ts) should place it instead. */
@@ -286,8 +340,24 @@ export class ViewMode {
     if (this.view === "third") {
       const { colliders } = this.game;
       this.collider.use(this.game.room, dt);
-      this.pivot.copy(this.eye);
-      this.pivot.y += THIRD_RAISE;
+      // Trailing her across the floor (FOLLOW_RATE): eased toward her, never too far behind, and straight onto her
+      // when she's moved further than a step could take her (a door, a scene).
+      const run = this.game.player.runAmount;
+      this.rush += (run - this.rush) * Math.min(1, (run > this.rush ? RUN_EASE_IN : RUN_EASE_OUT) * dt);
+      if (!this.follow || Math.hypot(this.eye.x - this.follow.x, this.eye.z - this.follow.z) > 2) {
+        this.follow = { x: this.eye.x, z: this.eye.z, vx: 0, vz: 0 };
+      }
+      const time = MathUtils.lerp(FOLLOW_TIME, FOLLOW_TIME_RUN, this.rush);
+      [this.follow.x, this.follow.vx] = smoothDamp(this.follow.x, this.eye.x, this.follow.vx, time, dt);
+      [this.follow.z, this.follow.vz] = smoothDamp(this.follow.z, this.eye.z, this.follow.vz, time, dt);
+      const lagX = this.follow.x - this.eye.x;
+      const lagZ = this.follow.z - this.eye.z;
+      const lag = Math.hypot(lagX, lagZ);
+      if (lag > FOLLOW_MAX) {
+        this.follow.x = this.eye.x + (lagX / lag) * FOLLOW_MAX;
+        this.follow.z = this.eye.z + (lagZ / lag) * FOLLOW_MAX;
+      }
+      this.pivot.set(this.follow.x, this.eye.y + THIRD_RAISE - RUN_DROP * this.rush, this.follow.z);
       // Over a shoulder: whichever side has room, the right first; no further out than the room there allows.
       this.sideDir.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
       const roomTo = (sign: number) => {
@@ -306,8 +376,6 @@ export class ViewMode {
       this.pivot.addScaledVector(this.sideDir, out);
       // Pulled in short of the room behind (its real shapes and its walls), the ceiling (indoors) and the floor.
       // Running, it stands further back (and widens, applyLens).
-      const run = this.game.player.runAmount;
-      this.rush += (run - this.rush) * Math.min(1, (run > this.rush ? RUN_EASE_IN : RUN_EASE_OUT) * dt);
       const back = THIRD_DISTANCE + RUN_PULLBACK * this.rush;
       this.backDir.copy(this.ahead).negate();
       let reach = Math.min(

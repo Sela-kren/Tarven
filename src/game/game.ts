@@ -1,6 +1,7 @@
 import { NO_HOLDS, type CrotchHolds } from "./crotchkeys";
 import { guestMan, withRandomMan } from "./physique";
 import {
+  type Bone,
   Box3,
   Camera,
   CylinderGeometry,
@@ -97,7 +98,7 @@ import type { Booking } from "./lantern";
 import { lanternSupplies, revelSupplies } from "./lanternplans";
 import { GuestActor, Walker } from "./guests";
 import { softHeft } from "./heft";
-import { statsOf, type GuestRole } from "./guestroles";
+import { ROLES, statsOf, type GuestRole } from "./guestroles";
 import { cloneLayout, emptyLayout, footprint, HousePlan, seatSpecs, type FurnitureKind, type HouseLayout, type Placed } from "./house";
 import { HouseView } from "./houseview";
 import { COIN, FLAME, heatTag, StatsHud, VILLAGERS } from "./hud";
@@ -111,7 +112,7 @@ import { DEFY_HEAT, ordinal, RUIN_HEAT } from "./ledger";
 import { biggestFanGroup, chapterEndingCard, firstInTarvenCard } from "./chapter1";
 import { findCobwebSpots, findDustSpots, MessLayer } from "./mess";
 import { Outline, outlineMaterial } from "./outline";
-import { renderPortrait, renderThumbnail, warmPortrait } from "./portraits";
+import { freeSkeletons, renderPortrait, renderThumbnail, warmModels } from "./portraits";
 import {
   describeSave,
   latestSave,
@@ -918,6 +919,25 @@ const STAIR_STEP_RATE = 14;
  */
 const CUT_WET = { arousal: 0.85, open: 0.45 } as const;
 
+/**
+ * A throwaway guest body with only what it wears: the pieces it hides (every other outfit, hairstyle and pair of
+ * shoes on the model) taken off, unless bones hang under them. Compiling goes through hidden pieces too, and every
+ * woman carries her whole wardrobe, so warming whole bodies compiled far more than any guest ever shows.
+ */
+function wornOnly(root: Object3D): Object3D {
+  const hidden: Object3D[] = [];
+  root.traverse((object) => {
+    if (object === root || object.visible) return;
+    let bones = false;
+    object.traverse((child) => {
+      bones ||= (child as Bone).isBone === true;
+    });
+    if (!bones) hidden.push(object);
+  });
+  for (const object of hidden) object.removeFromParent();
+  return root;
+}
+
 export class Game {
   readonly tavern: Tavern;
   readonly siblings: [Sibling, Sibling];
@@ -1160,6 +1180,9 @@ export class Game {
   private frontDoorOpen = 0;
   private time = 0;
 
+  /** The room's scene, whose lights the guests' shaders are compiled for as the game loads (preloadGuests). */
+  private readonly roomScene: Scene;
+
   constructor(
     scene: Scene,
     private readonly input: Input,
@@ -1171,6 +1194,7 @@ export class Game {
     private readonly clock: WorldClock,
     readonly audio: Soundscape,
   ) {
+    this.roomScene = scene;
     // The lines the AI wrote ahead of time; the narrator asks the live model only for what this doesn't cover.
     void this.narrator.loadBank(`${import.meta.env.BASE_URL}ai-lines.json`);
     // Brawls and duels take their colour lines from the same bank.
@@ -1846,9 +1870,8 @@ export class Game {
         const wait = this.doorQueue;
         this.doorQueue += ENTRY_GAP_SECONDS;
         const body = this.makeGuestBody(guest.kind, guest.female, this.guestLook(guest), guest.role, tavern.recruitOutfitOf(guest));
-        // Their talk portrait is drawn from a body built the same way: compile its shaders now, in the background,
-        // or their first line stalls the game while the GPU builds them (portraits.ts).
-        void warmPortrait(this.renderer, body.root);
+        // Their talk portrait is drawn ahead of their first line, a frame or so after they come in (preparePortraits).
+        this.portraitQueue.push(guest.id);
         actor = new GuestActor(
           body,
           guest,
@@ -4023,6 +4046,11 @@ export class Game {
     }
     const guest = this.tavern.talkGuests.find((g) => g.id === line.guestId) ?? this.tavern.talkGuests[0];
     if (!guest) return null;
+    return this.guestPortrait(guest);
+  }
+
+  /** A guest's talk portrait, drawn the first time it's wanted for their kind, body, look and outfit, then kept. */
+  private guestPortrait(guest: Guest): HTMLCanvasElement {
     // Guests are drawn standing, fresh from a body of the same kind, rather than as they sit.
     const female = guest.female;
     const look = this.guestLook(guest);
@@ -4033,9 +4061,74 @@ export class Game {
       const body = this.makeGuestBody(guest.kind, female, look, guest.role, dressed);
       body.pose(0, 0);
       portrait = renderPortrait(this.renderer, body.root, SPRITE_TURN);
+      // The body was only for this picture: let its bone textures go (the draw's already on its way).
+      freeSkeletons(body.root);
       this.guestPortraits.set(key, portrait);
     }
     return portrait;
+  }
+
+  /** Guests come in whose portraits are still to be drawn ahead of their first line (preparePortraits). */
+  private portraitQueue: number[] = [];
+
+  /**
+   * Draws talk portraits ahead of when they're shown, so a conversation opens without a pause (2026-11-23): hers as
+   * soon as it's thrown away (a new face, outfit or pose), and one waiting guest's a frame, while she's out on the
+   * floor. Drawing one costs a single small render, read back in the background (portraits.ts renderPortrait).
+   */
+  private preparePortraits(): void {
+    if (this.screen !== "play" || this.staging) return;
+    if (!this.playerPortrait) {
+      this.playerPortrait = renderPortrait(this.renderer, this.siblings[this.active].root, -SPRITE_TURN);
+      return;
+    }
+    while (this.portraitQueue.length > 0) {
+      const id = this.portraitQueue.shift()!;
+      const guest = this.tavern.guests.find((g) => g.id === id);
+      if (!guest) continue;
+      this.guestPortrait(guest);
+      return;
+    }
+  }
+
+  /**
+   * Builds a spread of guests (every kind and role, both bodies, a few looks, a man with his physique, the visitor)
+   * and compiles the shaders they use in the room and on the talk portraits' stage, while the game loads, then lets
+   * them go. Shaders are kept by what they draw, not by whom, so the guests who come in later find theirs built:
+   * before (2026-11-23) the first guest of each sort to come through the door, and their first line, stalled the
+   * game while the GPU built them. `progress` hears 0 to 1 as the bodies are built.
+   */
+  async preloadGuests(progress: (share: number) => void, nextFrame: () => Promise<void>): Promise<void> {
+    // Shaders go by what's drawn (the kind of material, its texture, skinning, morphs), not by whom, so a spread
+    // covers them: each kind once as a man with his own physique and once as a woman, each role once, and the visitor.
+    // (A spread of 81 took 7 s to build in the browser, 2026-11-23; this one a quarter of that.)
+    const kinds: GuestKind[] = ["farmer", "smuggler", "soldier", "fugitive", "adventurer", "bandit", "noble"];
+    const roles = Object.keys(ROLES) as GuestRole[];
+    const plan: (() => Body)[] = [];
+    kinds.forEach((kind, i) => {
+      plan.push(() => this.makeGuestBody(kind, false, 1 + i));
+      plan.push(() => this.makeGuestBody(kind, true, 2 + i));
+    });
+    roles.forEach((role, i) => plan.push(() => this.makeGuestBody("adventurer", i % 2 === 1, 3 + i, role)));
+    plan.push(() => this.makeGuestBody("visitor", false));
+    const batch = new Group();
+    const started = performance.now();
+    for (let i = 0; i < plan.length; i++) {
+      batch.add(wornOnly(plan[i]().root));
+      // A breath every few bodies, so the loading bar moves.
+      if (i % 3 === 2) {
+        progress((i + 1) / plan.length);
+        await nextFrame();
+      }
+    }
+    progress(1);
+    batch.updateMatrixWorld(true);
+    const built = performance.now();
+    await warmModels(this.renderer, batch, this.roomScene, this.camera);
+    batch.clear();
+    if (import.meta.env.DEV) {
+      console.info(`[load] guests: ${plan.length} built in ${Math.round(built - started)} ms, compiled in ${Math.round(performance.now() - built)} ms`);
+    }
   }
 
   /** Sleeps away the rest of the day: wakes in the late afternoon, where the day waits for the sign. */
@@ -5061,6 +5154,7 @@ export class Game {
     this.syncCarried();
     this.syncStations();
     this.updateHeldIcons();
+    this.preparePortraits();
     // The night's opening message waits until the select scene is over.
     if (!this.staging) {
       this.updateLog(dt);
