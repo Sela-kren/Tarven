@@ -6,7 +6,10 @@
 @import "./customize.css";
 @import "./story.css";
 @import "./speech.css";
+@import "./guesticons.css";
 @import "./talk.css";
+@import "./livetalk.css";
+@import "./phone.css";
 @import "./comic.css";
 @import "./battle.css";
 @import "./build.css";

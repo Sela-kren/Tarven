@@ -58,10 +58,11 @@ const AFFINE_VARYINGS = /* glsl */ `
 const SMOOTH_SKIN_NAMES = /^(T_skin|T_skin_f|T_face_skin|T_areola|T_anus_skin|T_penis|T_glans|T_scrotum)$/;
 
 /**
- * The town kit's painted textures and their normal maps (tools/blender/kit_tex.py, 2026-11-20): painted in the refs'
- * style at 512 px, so drawn smooth like the skin, and sharper at a slant (roofs, the street seen along its length).
+ * The town kit's painted textures and their normal maps (tools/blender/kit_tex.py, 2026-11-20), and the taproom's as a
+ * modern pub (TP_, tools/blender/pub_tex.py, 2026-12-04): painted in the refs' style at 512 px, so drawn smooth like
+ * the skin, and sharper at a slant (roofs, the street seen along its length, the floor).
  */
-const PAINTED_TEXTURE_NAMES = /^TK_/;
+const PAINTED_TEXTURE_NAMES = /^(TK|TP)_/;
 
 function makeTextureRetro(texture: Texture | null, smooth = false): void {
   if (!texture) return;

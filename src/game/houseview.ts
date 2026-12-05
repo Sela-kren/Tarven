@@ -6,7 +6,7 @@
  */
 import { BufferGeometry, Group, Material, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { box, roomMaterials } from "./furnishings";
+import { box, roomMaterials, roomMaterialsIfAny } from "./furnishings";
 import { addCloseViewPart, removeCloseViewPart, upperWall } from "./closeview";
 import { WALL_HEIGHT, type FurnitureKind, type HousePlan, type Placed, type WallPiece } from "./house";
 import { tessellateForRetro, type World } from "./world";
@@ -32,6 +32,16 @@ const CANDLE_LIGHTS = ["Light_Candle_A", "Light_Candle_B", "Light_Candle_C"];
 const CANDLE_LIGHT_HEIGHT = 1.34;
 const FLOOR_THICKNESS = 0.2;
 const STONE_TILE = 0.5;
+/**
+ * The taproom as a modern pub (2026-12-04, tools/blender/build_taproom.py): the plan's walls and bought floor take its
+ * pub wall and herringbone floor when world.glb has them, else the old stone and planks. The pub wall's picture runs
+ * from the floor to the ceiling (panelling, a chair rail, plaster), so it's mapped one wall-height to a picture.
+ */
+const PUB_WALL = "TP_wall";
+const PUB_WALL_TILE = 1 / 3.2;
+const PUB_FLOOR = "TP_floor";
+/** Pieces of the pub shown only in the close views (third and first person), as the close views' own ceiling is. */
+const CLOSE_VIEW_PIECES = ["Pub_Ceiling"];
 
 const TEMPLATE_NAMES = Object.values(TEMPLATE_PARTS).flat();
 const UP = new Vector3(0, 1, 0);
@@ -69,7 +79,9 @@ export function claimFurniture(root: Object3D): { defaults: Placed[]; whole: str
     delete object.userData.collide;
     if (!TEMPLATE_NAMES.includes(object.name)) object.removeFromParent();
   }
-  return { defaults, whole: TEMPLATE_NAMES };
+  // The close-view-only pieces are kept whole too, so HouseView can show and hide them with the close views.
+  const closeOnly = CLOSE_VIEW_PIECES.filter((name) => root.getObjectByName(name));
+  return { defaults, whole: [...TEMPLATE_NAMES, ...closeOnly] };
 }
 
 interface TemplatePart {
@@ -89,6 +101,8 @@ export class HouseView {
   private readonly templates = {} as Record<FurnitureKind, TemplatePart[]>;
   private readonly candleLights: Object3D[];
   private readonly stone: Material;
+  /** How many times the wall's picture repeats per metre (the pub wall's is one wall-height). */
+  private readonly wallTile: number;
   private readonly floor: Material;
   private meshes: Mesh[] = [];
   /** The sill walls built up to full height, shown only in the close-up cameras (closeview.ts). */
@@ -99,9 +113,16 @@ export class HouseView {
     this.group.name = "House";
     root.add(this.group);
     const m = roomMaterials(root);
-    this.stone = m("T_stone");
-    this.floor = m("T_floor");
+    const has = roomMaterialsIfAny(root);
+    const pubWall = has(PUB_WALL);
+    this.stone = pubWall ?? m("T_stone");
+    this.wallTile = pubWall ? PUB_WALL_TILE : STONE_TILE;
+    this.floor = has(PUB_FLOOR) ?? m("T_floor");
     this.candleLights = CANDLE_LIGHTS.flatMap((name) => root.getObjectByName(name) ?? []);
+    for (const name of CLOSE_VIEW_PIECES) {
+      const piece = pieces.get(name);
+      if (piece) addCloseViewPart(piece);
+    }
 
     root.updateMatrixWorld(true);
     for (const [kind, names] of Object.entries(TEMPLATE_PARTS) as [FurnitureKind, string[]][]) {
@@ -158,10 +179,10 @@ export class HouseView {
     }
     const upper: BufferGeometry[] = [];
     const addWall = ({ rect, height }: WallPiece) => {
-      const wall = box([rect.minX, 0, rect.minZ], [rect.maxX, height, rect.maxZ], { tile: STONE_TILE });
+      const wall = box([rect.minX, 0, rect.minZ], [rect.maxX, height, rect.maxZ], { tile: this.wallTile });
       add(this.stone, true, tessellateForRetro(wall));
       // The sill walls' upper part, for the close-up cameras (closeview.ts).
-      if (height < WALL_HEIGHT) upper.push(upperWall(rect, height, this.stone, STONE_TILE).geometry);
+      if (height < WALL_HEIGHT) upper.push(upperWall(rect, height, this.stone, this.wallTile).geometry);
     };
     plan.outerWalls().forEach(addWall);
     plan.drawnWalls().forEach(addWall);

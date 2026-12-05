@@ -75,8 +75,8 @@ export const SILL_HEIGHT = 0.35;
 const DRAWN_EAST_WEST_HEIGHT = 0.5;
 const DRAWN_NORTH_SOUTH_HEIGHT = 1.2;
 
-/** The bar's top, and how close a stool has to be to it. */
-const BAR: Rect = { minX: 0.825, maxX: 5.575, minZ: -3.33, maxZ: -2.47 };
+/** The bar's top, and how close a stool has to be to it. (A scene against the bar stands at it: stagespot.ts.) */
+export const BAR: Rect = { minX: 0.825, maxX: 5.575, minZ: -3.33, maxZ: -2.47 };
 const BAR_Z = -2.9;
 /** How far a seat can be from a table's edge and still be at the table. */
 const SEAT_REACH = 0.55;

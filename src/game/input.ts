@@ -2,9 +2,11 @@ const GAME_KEYS = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "ShiftLeft", "ShiftRight",
-  // < and > (the comma and full-stop keys): step the camera through top-down, third person and first person.
+  // < and > (the comma and full-stop keys): swap the camera between third person and first person (V too).
   "Comma", "Period",
-  "BracketRight", "BracketLeft", "Backslash", "KeyB", "KeyC", "KeyE", "KeyI", "KeyK", "KeyL", "KeyN", "KeyO", "KeyM", "KeyP", "KeyR", "KeyX", "Delete", "Enter", "Space", "Escape", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+  // Tab raises and puts away her phone (phone.ts).
+  "Tab",
+  "BracketRight", "BracketLeft", "Backslash", "KeyB", "KeyC", "KeyE", "KeyI", "KeyK", "KeyL", "KeyN", "KeyO", "KeyM", "KeyP", "KeyR", "KeyV", "KeyX", "Delete", "Enter", "Space", "Escape", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
 ]);
 
 /** Whether a key went to a field you type into, rather than to the game. */
@@ -59,6 +61,24 @@ export class Input {
   tap(code: string): void {
     this.justPressed.add(code);
     this.typed.add(code);
+  }
+
+  /** Whether a key is down right now: E held for a job (holdwork.ts). */
+  isDown(code: string): boolean {
+    return this.held.has(code);
+  }
+
+  /**
+   * Holds a key down until `release`, as if it had been pressed: the left mouse button standing in for E, so a job
+   * can be held with it too (viewmode.ts, holdwork.ts).
+   */
+  press(code: string): void {
+    this.held.add(code);
+    this.tap(code);
+  }
+
+  release(code: string): void {
+    this.held.delete(code);
   }
 
   /** Uses up this frame's press of these keys, so nothing later in the frame acts on it too. */

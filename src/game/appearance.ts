@@ -439,10 +439,14 @@ export interface BustShape {
 
 const both = (label: string) => [`${label}_L`, `${label}_R`];
 /**
- * The fingers' and thumbs' bones. The hand used to be all forearm, so wherever a slider reshapes the forearm, they
- * take the same share about their own joints (which the forearm's reshaping carries along with it).
+ * The hands' bones: her wrist and every finger and thumb joint (hand.ts, 2026-12-05), or on a body built before them
+ * the old HandFingers, HandTips and HandThumb. The hand used to be all forearm, so wherever a slider reshapes the
+ * forearm, they take the same share about their own joints (which the forearm's reshaping carries along with it).
  */
-const HAND_BONES = ["HandFingers", "HandTips", "HandThumb"].flatMap(both);
+const HAND_BONES = [
+  "HandFingers", "HandTips", "HandThumb", "Hand",
+  ...["Thumb", "Index", "Middle", "Ring", "Pinky"].flatMap((digit) => [1, 2, 3].map((joint) => `${digit}${joint}`)),
+].flatMap(both);
 /** Rear changes are full from 3 cm below the glute joint and gone 11 cm above it, at the small of the back. */
 const REAR_FADE = [-0.03, 0.11] as const;
 /** Her hair's spring bones, and the bones they sit on. */
@@ -592,8 +596,10 @@ const FEMALE_SLIDERS: SliderDef[] = [
       ...terms(HAND_BONES, [0.15, 0, 0.15]),
     ],
   },
-  // The hand is the end of the forearm bone, from the wrist 20 cm below the elbow to the fingertips at 35 cm, and
-  // sits 6 cm out from the elbow as the arm hangs splayed: it grows about the wrist, so it stays on the arm.
+  // On a body built before her hand had a wrist, the hand is the end of the forearm bone, from the wrist 20 cm below
+  // the elbow to the fingertips at 35 cm, 6 cm out from the elbow as the arm hangs splayed: it grows about the wrist,
+  // so it stays on the arm. With a wrist (hand.ts), the Hand bone's joint is the wrist and the hand grows about it on
+  // its own bone (HAND_BONES), the forearm's term only shaping the skin across the wrist it still holds a share of.
   {
     id: "hands", label: "Hand size", tab: "body", roll: 0.4, terms: [
       { bone: "ForeArm_L", grow: [0.25, 0.25, 0.25], shrink: [0.15, 0.15, 0.15], about: [-0.06, -0.2, 0.005], fade: [-0.215, -0.19] },
@@ -1273,7 +1279,7 @@ const MALE_COLORS: ColorDef[] = [
   { id: "eyes", label: "Eyes", tab: "face", mode: "dye", palette: EYE_COLORS, parts: [["Body", "T_iris_m"]] },
   {
     id: "hair", label: "Hair and brows", tab: "hair", mode: "dye", palette: HAIR_COLORS,
-    parts: [["Hair", "T_hair_m"], ["Hair", "T_hair_m_warm"], ["Body", "T_hair_m"]],
+    parts: [["Hair", "T_hair_m"], ["Hair", "T_hair_m_warm"], ["Hair", "T_hair_m_cards"], ["Body", "T_hair_m"]],
   },
   { id: "tunic", label: "Tunic", tab: "clothes", mode: "dye", palette: CLOTH_COLORS, parts: [["Cloth", "T_tunic"]] },
   { id: "shirt", label: "Shirt", tab: "clothes", mode: "dye", palette: CLOTH_COLORS, parts: [["Cloth", "T_linen"]] },
@@ -1549,7 +1555,8 @@ const paints = new Map<string, MeshLambertMaterial>();
  * wrinkles), not a flat colour. Recoloured,
  * they keep their texture, tinted so its average lands on the new colour; the rest turn one flat colour.
  */
-const PAINTED_MAPS = /^(T_skin_f|T_penis|T_glans|T_scrotum|T_eye_iris|T_hair_f_[a-z]+)$/;
+// His card hair (T_hair_m_cards, mpfb_swap.card_hair, 2026-12-05) keeps its picture under a dye as hers does.
+const PAINTED_MAPS = /^(T_skin_f|T_penis|T_glans|T_scrotum|T_eye_iris|T_hair_f_[a-z]+|T_hair_m_cards)$/;
 
 /** A material that shows `color` on average (linear): flat, or `original`'s painted texture tinted to it. */
 function paint(original: Material, color: Color): MeshLambertMaterial {
@@ -2480,6 +2487,12 @@ interface BoneRest {
    * their share of its weight.
    */
   shapeAs?: BoneRest;
+  /**
+   * The two bones the sliders shape its points as, half each, when it bends between them: her hip bends (hip.ts, as Hips
+   * and the thigh) and elbow bends (elbow.ts, as the upper arm and the forearm). The skin round the joint shares the
+   * weight it had on the two over three, so shaped this way it moves exactly as it did on the two.
+   */
+  shapeSplit?: [BoneRest, BoneRest];
 }
 
 /** How many body points each clothing point follows, and how softly the nearer ones count over the further. */
@@ -3681,8 +3694,12 @@ export class Dresser {
   } | null = null;
   /** The clothes near each piercing, which hide it while any of them is on. */
   private readonly jewelCovers = new Map<MeshSlot, MeshSlot[]>();
-  /** Her anus's disc, for a body built with it: its two meshes (the rim and canal, the skin around them). */
-  private anus: { slots: MeshSlot[]; patch: AnusPatch; sculpted: boolean } | null = null;
+  /**
+   * Her anus's disc, for a body built with it: its two meshes (the rim and canal, the skin around them). `patch` is
+   * null for her anus with its tunnel (2026-11-23), which the game's own shaping (anus.ts) can't read: it keeps its
+   * shape as built, and only its sculpted keys (crotchkeys.ts) move it.
+   */
+  private anus: { slots: MeshSlot[]; patch: AnusPatch | null; sculpted: boolean } | null = null;
   /**
    * His penis and sack, for a body built with them: the shaft, the glans, then the sack. Either the reference's mesh
    * (`mesh`, genitals.ts) or the old tube and sack (`patch`, penis.ts).
@@ -3858,7 +3875,11 @@ export class Dresser {
     }
     const anusUvs = anusSlots.map((slot) => slot.mesh.geometry.getAttribute("uv"));
     const anus = anusSlots.length === 2 && anusUvs.every(Boolean) ? readAnus(anusUvs) : null;
-    if (anus) {
+    // Her anus with its tunnel (PenetrateTunnel in the master, 2026-11-23) has a tube where the disc's canal was, its
+    // rings gone from its UVs, so it no longer reads as the disc: with her crotch keys it's still hers to open, by its
+    // keys alone (shapeAnus). Without them it stays as built, as it has since the tunnel went in.
+    const keyedOnly = !anus && body === "Female" && anusSlots.length === 2 && crotchKeysOf(body) !== null;
+    if (anus || keyedOnly) {
       let sculpted = false;
       for (let o: Object3D | null = anusSlots[0].mesh; o; o = o.parent) if (o.userData?.vulva_sculpted) sculpted = true;
       this.anus = { slots: anusSlots, patch: anus, sculpted };
@@ -3963,6 +3984,10 @@ export class Dresser {
     mesh.skeleton.bones.forEach((bone, i) => {
       if (this.boneIndex.has(bone)) return;
       const joint = new Vector3().setFromMatrixPosition(inverse.copy(mesh.skeleton.boneInverses[i]).invert());
+      // A joint moved to where she bends (tools/blender/joint_pivots.py, 2026-12-05: her head, hips and knees) keeps the place
+      // the sliders shape about: its "shape_shift" is the old place less the new.
+      const shapeShift = bone.userData?.shape_shift as number[] | undefined;
+      if (Array.isArray(shapeShift) && shapeShift.length === 3) joint.add(new Vector3(shapeShift[0], shapeShift[1], shapeShift[2]));
       const shiftBy = bone.userData?.slider_shift as number[] | undefined;
       const restJoint = Array.isArray(shiftBy) && shiftBy.length === 3 ? joint.clone().add(new Vector3(...shiftBy)) : joint.clone();
       const rest: BoneRest = {
@@ -3980,11 +4005,30 @@ export class Dresser {
     return this.slots[this.slots.length - 1];
   }
 
-  /** Each bone's parent among her bones, her breasts' soft bones shaped as the Bust bone. */
+  /**
+   * Each bone's parent among her bones, her breasts' soft bones shaped as the Bust bone, and her forearms' twist bones
+   * (hand.ts; their joint is the elbow's) as the forearm they share it with.
+   */
   private linkBones(): void {
     for (const rest of this.bones) rest.parent = rest.bone.parent ? (this.boneIndex.get(rest.bone.parent) ?? null) : null;
     const bustRest = this.bones.find((rest) => rest.label === "Bust");
     if (bustRest) for (const rest of this.bones) if (isBustSoft(rest.label)) rest.shapeAs = bustRest;
+    for (const rest of this.bones) {
+      const twist = /^ForeTwist(?:Mid)?_([LR])$/.exec(rest.label);
+      const fore = twist && this.bones.find((other) => other.label === `ForeArm_${twist[1]}`);
+      if (fore) rest.shapeAs = fore;
+    }
+    // Her collarbones (shoulder.ts; between Torso and each upper arm since 2026-12-05) are shaped as the torso they grew
+    // out of, so the sliders shape her shoulders and move her arms as they did before.
+    const torsoRest = this.bones.find((rest) => rest.label === "Torso");
+    if (torsoRest) for (const rest of this.bones) if (/^Clavicle_[LR]$/.test(rest.label)) rest.shapeAs = torsoRest;
+    // Her corrective joints' helpers (hip.ts, elbow.ts, knee.ts, wrist.ts, shoulder.ts; 2026-12-05) are shaped half as
+    // each bone they bend between, whatever share of the bend they take or however they push.
+    const find = (label: string) => this.bones.find((other) => other.label === label);
+    for (const rest of this.bones) {
+      const pair = cornerPair(rest.label, find);
+      if (pair?.[0] && pair[1]) rest.shapeSplit = [pair[0], pair[1]];
+    }
     this.reshapedRest = this.slots.some((slot) => slot.rest !== undefined);
   }
 
@@ -4271,11 +4315,13 @@ export class Dresser {
       let delta = new Vector3();
       if (rest.parent) {
         delta = shiftOf(rest.parent).clone();
-        const parentTerms = active.get(rest.parent.label)?.filter((term) => !term.parts);
+        // A parent shaped as another bone (her collarbones, as her torso) reshapes its children's joints as that bone.
+        const parent = rest.parent.shapeAs ?? rest.parent;
+        const parentTerms = active.get(parent.label)?.filter((term) => !term.parts);
         if (parentTerms?.length) {
           const from = this.reshapedRest
-            ? new Vector3().subVectors(rest.restJoint, rest.parent.restJoint)
-            : new Vector3().subVectors(rest.joint, rest.parent.joint);
+            ? new Vector3().subVectors(rest.restJoint, parent.restJoint)
+            : new Vector3().subVectors(rest.joint, parent.joint);
           delta.add(reshape(parentTerms, from, new Vector3()).sub(from));
         }
       }
@@ -4307,8 +4353,8 @@ export class Dresser {
       // she is (moves are offsets): where the model keeps that shape, the points and joints are taken from there.
       const asBuilt = slot.rest !== undefined;
       const from = asBuilt ? (slot.restShapeFrom ?? slot.rest!) : (slot.shapeFrom ?? bind);
-      const heldBones: (BoneRest | undefined)[] = [undefined, undefined, undefined, undefined];
-      const heldWeights = [0, 0, 0, 0];
+      const heldBones: (BoneRest | undefined)[] = new Array(8).fill(undefined);
+      const heldWeights = new Array(8).fill(0);
       for (let v = 0; v < count; v++) {
         point.fromArray(from, v * 3);
         sum.set(0, 0, 0);
@@ -4321,19 +4367,24 @@ export class Dresser {
           if (weight <= 0) continue;
           const own = bones[skinIndex.getComponent(v, k)];
           if (!own) continue;
-          const rest = own.shapeAs ?? own;
-          let i = 0;
-          while (i < held && heldBones[i] !== rest) i++;
-          if (i === held) {
-            heldBones[held] = rest;
-            heldWeights[held++] = 0;
+          // The joints' part by the bone itself (a bend bone's joint moves as its own), the shaping by what it's shaped as.
+          joints.addScaledVector(shift.get(own)!, weight);
+          const split = own.shapeSplit;
+          for (let s = 0; s < (split ? 2 : 1); s++) {
+            const target = split ? split[s] : own;
+            const rest = target.shapeAs ?? target;
+            let i = 0;
+            while (i < held && heldBones[i] !== rest) i++;
+            if (i === held) {
+              heldBones[held] = rest;
+              heldWeights[held++] = 0;
+            }
+            heldWeights[i] += split ? weight / 2 : weight;
           }
-          heldWeights[i] += weight;
         }
         for (let i = 0; i < held; i++) {
           const rest = heldBones[i]!;
           const weight = heldWeights[i];
-          joints.addScaledVector(shift.get(rest)!, weight);
           const boneTerms = reaching.get(rest.label);
           if (!boneTerms) continue;
           offset.subVectors(point, asBuilt ? rest.restJoint : rest.joint);
@@ -4891,7 +4942,7 @@ export class Dresser {
     const out = new Float32Array(count);
     const skinIndex = slot.mesh.geometry.getAttribute("skinIndex");
     const skinWeight = slot.mesh.geometry.getAttribute("skinWeight");
-    const arm = slot.mesh.skeleton.bones.map((bone) => /^(UpperArm|ForeArm|Hand)/.test(this.boneIndex.get(bone)?.label ?? ""));
+    const arm = slot.mesh.skeleton.bones.map((bone) => /^(UpperArm|Elbow|ForeArm|ForeTwist|Wrist|Deltoid|Hand|Thumb|Index|Middle|Ring|Pinky)/.test(this.boneIndex.get(bone)?.label ?? ""));
     const total = totals[index];
     const { bind } = slot;
     for (let v = 0; v < count; v++) {
@@ -5119,6 +5170,18 @@ export class Dresser {
     if (!anus || !type) return;
     // With its sculpted keys, its Open key opens it (below), not the game's own opening.
     const keyed = this.crotchKeyed.anus.size > 0;
+    if (!anus.patch) {
+      // Her tunnel's anus (no disc to shape): where the skin has it, and its keys over that.
+      anus.slots.forEach((slot, m) => {
+        const total = totals[this.slots.indexOf(slot)];
+        for (let i = 0; i < slot.bind.length; i++) total[i] = skin[m][i] - slot.bind[i];
+      });
+      if (keyed && this.vulvaShown) {
+        const weights = crotchWeights("Anus", this.anusOpen, this.crotchHolds.anus);
+        for (const slot of anus.slots) addCrotchMoves(totals[this.slots.indexOf(slot)], this.crotchKeyed.anus.get(slot), weights);
+      }
+      return;
+    }
     const shape = anusShape(type, clampSlider(this.look.sliders.anusSize), this.vulvaShown && !keyed ? this.anusOpen : 0);
     const out = anus.slots.map((slot) => new Float32Array(slot.bind.length));
     shapeAnus(anus.patch, skin, shape, out);
@@ -5360,6 +5423,7 @@ export class Dresser {
     const bones = slot.mesh.skeleton.bones;
     const slotOf = new Map(bones.map((bone, i) => [bone, i]));
     const sum = new Map<number, number>();
+    const nearestBones = new Set<number>();
     for (let v = 0; v < index.count; v++) {
       const keep = near.own[v];
       if (keep >= 1) continue;
@@ -5372,6 +5436,7 @@ export class Dresser {
         if (w > 0) sum.set(index.getComponent(v, k), (sum.get(index.getComponent(v, k)) ?? 0) + w);
       }
       let missing = false;
+      nearestBones.clear();
       for (let n = 0; n < near.k && !missing; n++) {
         const at = near.points[v * near.k + n];
         const share = near.weights[v * near.k + n] * (1 - keep);
@@ -5384,9 +5449,15 @@ export class Dresser {
           const mine = slotOf.get(source.slot.mesh.skeleton.bones[source.index.getComponent(local, k)]);
           if (mine === undefined) { missing = true; break; }
           sum.set(mine, (sum.get(mine) ?? 0) + w);
+          if (n === 0) nearestBones.add(mine);
         }
       }
       if (missing) continue;
+      // (2026-12-05) More than four bones among the skin points round it (her corrective joints share the skin round
+      // each joint over more bones: hip.ts, knee.ts): the bones of the skin point nearest it, so it bends exactly as the
+      // skin under it does. Cut to the four heaviest of all of them, a pair of leggings lost a bone her skin kept and
+      // her thighs showed through them sat down.
+      if (sum.size > 4 && nearestBones.size > 0) for (const b of [...sum.keys()]) if (!nearestBones.has(b)) sum.delete(b);
       // The four heaviest, as the renderer takes.
       const top = [...sum].sort((a, b) => b[1] - a[1]).slice(0, 4);
       const total = top.reduce((s, [, w]) => s + w, 0);
@@ -6213,4 +6284,19 @@ export function storeLooks(looks: Looks): void {
   } catch {
     // Private mode or full storage: the looks last until the page closes.
   }
+}
+
+/**
+ * The two bones a corrective helper (2026-12-05) bends between, by its label: hip (Hips, Thigh), knee (Thigh, Shin),
+ * elbow (UpperArm, ForeArm), wrist (ForeArm, Hand) and shoulder (Clavicle, UpperArm); null for any other bone.
+ */
+export function cornerPair<T>(label: string, find: (label: string) => T | undefined): [T | undefined, T | undefined] | null {
+  const m = /^(HipBend(?:Hi|Lo)?|HipFront|HipRear|HipInner|KneeBend(?:Hi|Lo)?|KneeCap|KneeBack|KneeCalf|ElbowBend(?:Hi|Lo)?|ElbowPoint|ElbowInner|ElbowFore|WristBend|Deltoid(?:Hi|Lo)?)_([LR])$/.exec(label);
+  if (!m) return null;
+  const [, kind, side] = m;
+  if (kind.startsWith("Hip")) return [find("Hips"), find(`Thigh_${side}`)];
+  if (kind.startsWith("Knee")) return [find(`Thigh_${side}`), find(`Shin_${side}`)];
+  if (kind.startsWith("Elbow")) return [find(`UpperArm_${side}`), find(`ForeArm_${side}`)];
+  if (kind === "WristBend") return [find(`ForeArm_${side}`), find(`Hand_${side}`)];
+  return [find(`Clavicle_${side}`), find(`UpperArm_${side}`)];
 }

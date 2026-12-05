@@ -570,6 +570,32 @@ export function photoShoot(c: ShootChoices, tapOffsetMs: number): ShootResult {
   return { quality, grade: w ? w.grade : "missed", tier };
 }
 
+/**
+ * How well framed a live shot from her phone is (phoneshot.ts framingScore, 0 to 1), as the grade the tap used to
+ * give: the phone's camera stands in for the old timing button (FEED_STAR.md §8, the phone screen).
+ */
+export const FRAME_GRADES: readonly { atLeast: number; score: number; grade: string }[] = [
+  { atLeast: 0.85, score: 1, grade: "perfect" },
+  { atLeast: 0.6, score: 0.7, grade: "good" },
+  { atLeast: 0.3, score: 0.4, grade: "blurry" },
+];
+
+/**
+ * A shot taken live on her phone, scored as `photoShoot` scores a tapped one: half how well she framed it (in place
+ * of the tap), a quarter the prop in frame that suits the post (none in frame counts as the wrong one), a quarter a
+ * flattering angle. The tier is worked out the same way, so a bold outfit or a daring angle still makes the post bold.
+ */
+export function framedShoot(c: Omit<ShootChoices, "prop"> & { prop: ShootProp | null }, framing: number): ShootResult {
+  const g = FRAME_GRADES.find((x) => framing >= x.atLeast);
+  const timing = g ? g.score : SHOOT_MISS;
+  const prop = c.prop !== null && POST_PROP[c.post] === c.prop ? 1 : 0.3;
+  const angle = POST_ANGLES[c.post].includes(c.angle) ? 1 : 0.4;
+  const quality = Math.round((timing * 0.5 + prop * 0.25 + angle * 0.25) * 100) / 100;
+  const worn = OUTFIT_TIER[c.outfit];
+  const tier = Math.max(POSTS[c.post].tier, worn === 0 ? 0 : Math.min(3, worn + ANGLE_ADDS[c.angle])) as Boldness;
+  return { quality, grade: g ? g.grade : "missed", tier };
+}
+
 // ---------- Minigame (b): comments and DMs ----------
 
 export type DmKind = "fan" | "flirt" | "creep" | "gift" | "sponsor";
@@ -751,6 +777,53 @@ export function liveStream(requests: readonly StreamRequest[], responses: readon
     newFollowers: endedEarly ? 0 : Math.floor(peak / STREAM_FOLLOWERS_PER_HYPE),
   };
 }
+
+/**
+ * The stream's chat between the dares (the phone's Live app): what the viewers type while she works, after she takes
+ * a dare (by its boldness), after she turns one down, and when a tip lands. Every viewer is an adult (18+); the chat
+ * asks, she chooses (§7). `{name}` is her tavern's name.
+ */
+export const STREAM_CHAT: Readonly<{
+  idle: readonly string[];
+  took: Readonly<Record<Boldness, readonly string[]>>;
+  refused: readonly string[];
+  tip: readonly string[];
+  quiet: readonly string[];
+}> = {
+  idle: [
+    "first!!",
+    "is that the famous stew or a crime scene",
+    "my wife thinks I'm at choir practice",
+    "SERVE THE KNIGHT HE'S BEEN WAITING 20 MINS",
+    "the guy at table two is staring at the camera lol",
+    "{name} on the feed again, Pell's gonna need a bigger desk",
+    "hi from the quarry, signal is one bar, worth it",
+    "who's the guy asleep in the corner",
+    "can u say my name. it's Gerald",
+    "the barrel looks lonely",
+    "I've been watching for an hour and I've learned nothing about ale",
+    "mods? are there mods? there are no mods",
+    "zane_reposts is here, behave",
+    "the orc in the back just waved at chat",
+    "is this live or a crystal replay",
+    "rate my turnip (I'm a farmer, I'm in the chat, hello)",
+  ],
+  took: {
+    0: ["WHOLESOME", "my mum says hi back", "ok the pour was actually beautiful", "10/10 would drink"],
+    1: ["SPIN AGAIN", "chat she's a menace", "the dress. THE DRESS.", "I just tipped my rent"],
+    2: ["I need to sit down", "my phone is fogging up", "the knight at the bar dropped his tankard lol", "HYDRATE CHAT"],
+    3: ["CHAT IS ON FIRE", "I'm telling the Baron. I'm telling him to WATCH", "relay stone is overheating", "the Bakehouse is going to talk about this for a WEEK"],
+  },
+  refused: [
+    "fair enough",
+    "booo (respectfully)",
+    "she said no, the man in hat can cope",
+    "chat calm down",
+    "next time ;)",
+  ],
+  tip: ["tip! tip! tip!", "coins in the jar", "making it rain copper", "goblin just tipped 3 gold??"],
+  quiet: ["...hello?", "is the crystal frozen", "*crickets*", "I'll wait"],
+};
 
 // ---------- Minigame (d): trend challenges ----------
 

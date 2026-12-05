@@ -1,4 +1,10 @@
 import { MathUtils, type Object3D } from "three";
+import { curlHand, findHand, type HandBones } from "./hand";
+import { installHipBends } from "./hip";
+import { installElbowBends } from "./elbow";
+import { installKnees } from "./knee";
+import { installWrists } from "./wrist";
+import { installDeltoids } from "./shoulder";
 import { chestOverHips } from "./player";
 
 /**
@@ -233,17 +239,31 @@ export interface PoseBones {
   tipsR: Object3D | null;
   thumbL: Object3D | null;
   thumbR: Object3D | null;
+  /**
+   * Each hand whole (hand.ts): the wrist and every finger's joints on her rig of 2026-12-05, or the three bones above on
+   * a body built before it. Left out, the hands are curled through the three bones above.
+   */
+  handL?: HandBones | null;
+  handR?: HandBones | null;
 }
 
 /** Finds a pose's bones on a body (`name` is its body name, "Female" or "Male"). */
 export function poseBones(model: Object3D, name: string): PoseBones {
   const part = (label: string) => model.getObjectByName(`${name}_${label}`) ?? null;
+  // A posed copy's hip and elbow bends follow its thighs and forearms as the body's do (hip.ts, elbow.ts).
+  installHipBends(model, name);
+  installElbowBends(model, name);
+  // And its knees', wrists' and deltoids' corrective bones (knee.ts, wrist.ts, shoulder.ts; 2026-12-05).
+  installKnees(model, name);
+  installWrists(model, name);
+  installDeltoids(model, name);
   return {
     hips: part("Hips"), torso: part("Torso"), head: part("Head"),
     upperL: part("UpperArm_L"), upperR: part("UpperArm_R"), foreL: part("ForeArm_L"), foreR: part("ForeArm_R"),
     thighL: part("Thigh_L"), thighR: part("Thigh_R"), shinL: part("Shin_L"), shinR: part("Shin_R"),
     fingersL: part("HandFingers_L"), fingersR: part("HandFingers_R"), tipsL: part("HandTips_L"), tipsR: part("HandTips_R"),
     thumbL: part("HandThumb_L"), thumbR: part("HandThumb_R"),
+    handL: findHand(model, name, "L"), handR: findHand(model, name, "R"),
   };
 }
 
@@ -310,14 +330,20 @@ export function applyPose(
   };
   setArm(bones.upperR, bones.foreR, right.arm, 1);
   setArm(bones.upperL, bones.foreL, left.arm, -1);
-  // Her hands: a body built before the fingers had bones has none of these, and keeps its hands as they are.
-  const setHand = (fingers: Object3D | null, tips: Object3D | null, thumb: Object3D | null, fist: number, s: number) => {
+  // Her hands, curled as the pose says (hand.ts, every finger joint and the thumb's; her wrist kept straight); a body
+  // built before the fingers had bones has none of these, and keeps its hands as they are.
+  const setHand = (hand: HandBones | null | undefined, fingers: Object3D | null, tips: Object3D | null, thumb: Object3D | null, fist: number, s: number) => {
+    if (hand) {
+      hand.hand?.quaternion.identity();
+      curlHand(hand, fist);
+      return;
+    }
     fingers?.rotation.set(0, 0, -FIST.fingers * fist * s);
     tips?.rotation.set(0, 0, -FIST.tips * fist * s);
     thumb?.rotation.set(FIST.thumb[0] * fist, FIST.thumb[1] * fist * s, FIST.thumb[2] * fist * s);
   };
-  setHand(bones.fingersR, bones.tipsR, bones.thumbR, right.arm.fist, 1);
-  setHand(bones.fingersL, bones.tipsL, bones.thumbL, left.arm.fist, -1);
+  setHand(bones.handR, bones.fingersR, bones.tipsR, bones.thumbR, right.arm.fist, 1);
+  setHand(bones.handL, bones.fingersL, bones.tipsL, bones.thumbL, left.arm.fist, -1);
   // The thighs hang from the tipped pelvis, so they swing forwards by the arch to stay upright.
   const setLeg = (thigh: Object3D | null, shin: Object3D | null, l: LegPose, s: number) => {
     thigh?.rotation.set(arch + l.x, (l.twist ?? 0) * s, l.out * s);

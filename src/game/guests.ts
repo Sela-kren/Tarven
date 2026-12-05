@@ -92,6 +92,15 @@ export class Walker {
     this.body.advance(dt);
     this.body.pose(this.stride, this.swing);
   }
+
+  /**
+   * Stands them at a scene's anchor (stagespot.ts) in the room, turned to its yaw, for a staged pose (Body.setStaged)
+   * to place them from: the scene's own space is this group's. `y` raises the whole scene (onto her bed).
+   */
+  standAt(x: number, y: number, z: number, yaw: number): void {
+    this.group.position.set(x, y, z);
+    this.face(yaw);
+  }
 }
 
 /**
@@ -107,7 +116,8 @@ type Mode =
   | "rising"
   | "charging"
   | "squared"
-  | "returning";
+  | "returning"
+  | "staged";
 
 /** The 3D character for one guest, driven by that guest's state in the rules. */
 export class GuestActor {
@@ -134,6 +144,11 @@ export class GuestActor {
    * UP_THE_STAIRS), from its first point on. Gone at its end, as at the front door.
    */
   exitWay: readonly Vec2[] | null = null;
+  /**
+   * The page's guest icons (guesticons.ts) are standing in for the order icon, patience bar and angry mark over this
+   * guest's head, which were made to be read from the old top-down camera: they're hidden while it's set.
+   */
+  hudIcons = false;
 
   constructor(
     body: Body,
@@ -195,9 +210,9 @@ export class GuestActor {
   private updateOverlay(tavern: Tavern): void {
     const { guest } = this;
     const trouble = tavern.trouble?.guestId === guest.id;
-    this.troubleIcon.show(trouble ? "anger" : null);
+    this.troubleIcon.show(trouble && !this.hudIcons ? "anger" : null);
     this.troubleIcon.sprite.position.y = ICON_HEIGHT - this.group.position.y;
-    const seated = guest.status === "waiting" && !trouble && this.mode === "seated";
+    const seated = guest.status === "waiting" && !trouble && this.mode === "seated" && !this.hudIcons;
     const lift = -this.group.position.y;
     // Calling her over until she's taken their order; then what they want. The patience bar either way.
     this.orderIcon.show(seated ? (guest.ordered ? guest.order : "call") : null);
@@ -221,6 +236,35 @@ export class GuestActor {
     } else if (this.guest.status === "leaving" && this.plate) {
       this.tableLayer.remove(this.plate);
       this.plate = null;
+    }
+  }
+
+  /**
+   * Takes them out of their seat (or wherever they are) into a scene in the room (livescene.ts): stood at the scene's
+   * anchor and held in `staged` (Body.setStaged) every frame, no seat logic, until `unstage`. Keeping the staged pose's
+   * weight up to date is the caller's; this only holds them there.
+   */
+  stage(anchor: { x: number; y: number; z: number; yaw: number }, staged: Parameters<Body["setStaged"]>[0]): void {
+    this.mode = "staged";
+    this.sitProgress = 0;
+    this.walker.standAt(anchor.x, anchor.y, anchor.z, anchor.yaw);
+    this.walker.body.setStaged(staged);
+  }
+
+  /** Whether they're in a scene in the room (stage). */
+  get staged(): boolean {
+    return this.mode === "staged";
+  }
+
+  /** Out of the scene: the staged pose let go, and back to their seat (or out, if they're leaving). */
+  unstage(): void {
+    if (this.mode !== "staged") return;
+    this.walker.body.setStaged(null);
+    this.group.position.y = 0;
+    if (this.guest.status === "leaving") this.leaveFromHere();
+    else {
+      this.walker.setPath(this.route(this.here, this.seat.approach));
+      this.mode = "returning";
     }
   }
 
@@ -357,6 +401,10 @@ export class GuestActor {
         break;
       case "walking-out":
         if (this.walker.walk(dt)) return true;
+        break;
+      case "staged":
+        // In a scene in the room: held where it stood them, posed every frame (their staged pose goes on last).
+        this.walker.settle(dt);
         break;
     }
 

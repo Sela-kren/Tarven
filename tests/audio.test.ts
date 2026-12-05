@@ -9,10 +9,10 @@ import {
   nextSoundLevel,
   readSoundSettings,
 } from "../src/game/audio";
+import { HOLD_SOUNDS } from "../src/game/holdwork";
 import { Tavern, type Station, type Target } from "../src/game/tavern";
 
 const station = (s: Station): Target => ({ kind: "station", station: s });
-const daytime = { listeningTo: null, night: false };
 
 describe("music", () => {
   it("plays the title theme before the tavern opens and at the end", () => {
@@ -118,12 +118,15 @@ describe("effect table", () => {
 });
 
 describe("tavern cues", () => {
-  it("pours, then clinks when the ale is ready, then clinks as you take it", () => {
+  it("pours as the hold at the tap begins, clinks as the full mug comes into her hands, and as she takes one back", () => {
     const t = new Tavern(11);
+    // The tap running plays as she starts holding E (game.ts, holdwork.ts); the rules cue the full mug.
+    expect(HOLD_SOUNDS[t.prompt(0, station("tap"))!.hold!.work]).toBe("pour");
     t.interact(0, station("tap"));
-    expect(t.takeCues()).toEqual(["pour"]);
-    for (let i = 0; i < 20; i++) t.tick(0.1, daytime);
     expect(t.takeCues()).toEqual(["aleReady"]);
+    t.interact(0, station("bin"));
+    t.takeCues();
+    t.aleReady = 1;
     t.interact(0, station("tap"));
     expect(t.takeCues()).toEqual(["takeAle"]);
   });
@@ -151,8 +154,6 @@ describe("tavern cues", () => {
     const t = new Tavern(11);
     t.stumble(0);
     expect(t.takeCues()).toEqual(["drop"]);
-    t.interact(0, station("tap"));
-    for (let i = 0; i < 20; i++) t.tick(0.1, daytime);
     t.interact(0, station("tap"));
     t.takeCues();
     t.stumble(0);

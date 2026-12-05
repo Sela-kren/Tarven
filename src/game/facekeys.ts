@@ -19,9 +19,17 @@ export function restCount(entry: FaceKeyObject): number {
 export interface FaceKeyObject {
   rest: string;
   keys: Record<string, { points: string; deltas: string }>;
+  /**
+   * (Version 2, 2026-12-05) Its points that share a spot with another (twins: down the middle of the inside of her
+   * mouth its upper and lower halves meet; her lash lines' little spikes start on the lines), each with where its
+   * neighbours sit: point `points[k]`'s are `near[first[k]..first[k + 1])` (x, y, z each). Finding points by where they
+   * sit can't tell twins apart, and one twin's move on both had dragged a dark bar across her front teeth.
+   */
+  twins?: { points: string; first: string; near: string };
 }
 export interface FaceKeysFile {
-  version: 1;
+  /** 1, or 2 with `twins` (a version 1 file loads as before). */
+  version: 1 | 2;
   /** Every key the file is for, moving anything or not yet (a key not sculpted yet moves nothing). */
   names?: string[];
   objects: Record<string, FaceKeyObject>;
@@ -73,6 +81,15 @@ const CELL = 1e-5;
 
 /** The key file's points filed by grid cell, to find the one at a spot (within NEAR), or -1. */
 export function pointFinder(rest: Float32Array): (x: number, y: number, z: number) => number {
+  const all = pointsFinder(rest);
+  return (x, y, z) => {
+    const found = all(x, y, z);
+    return found.length ? found[found.length - 1] : -1;
+  };
+}
+
+/** The key file's points filed by grid cell, to find every one at a spot (within NEAR), nearest last; none, empty. */
+export function pointsFinder(rest: Float32Array): (x: number, y: number, z: number) => number[] {
   const cells = new Map<string, number[]>();
   const cell = (x: number, y: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)},${Math.floor(z / CELL)}`;
   for (let i = 0; i < rest.length / 3; i++) {
@@ -83,15 +100,61 @@ export function pointFinder(rest: Float32Array): (x: number, y: number, z: numbe
   }
   return (x, y, z) => {
     const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), cz = Math.floor(z / CELL);
-    let best = -1;
-    let bestD = NEAR * NEAR;
+    const found: [number, number][] = [];
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
       for (const i of cells.get(`${cx + a},${cy + b},${cz + c}`) ?? []) {
         const d = (rest[i * 3] - x) ** 2 + (rest[i * 3 + 1] - y) ** 2 + (rest[i * 3 + 2] - z) ** 2;
-        if (d <= bestD) {
-          bestD = d;
-          best = i;
-        }
+        if (d <= NEAR * NEAR) found.push([d, i]);
+      }
+    }
+    // Nearest last; at one distance, the later point last (as the single finder always picked it).
+    return found.sort((p, q) => q[0] - p[0] || p[1] - q[1]).map(([, i]) => i);
+  };
+}
+
+/** How near (metres) a twin's recorded neighbour must be to one of a mesh point's neighbours to count as it. */
+const NEIGHBOUR_NEAR = 1e-5;
+
+/**
+ * Which of several key points at one spot (twins, FaceKeyObject.twins) a mesh's point is: the one most of whose
+ * recorded neighbours are among the mesh point's own (its triangles' other corners). Null without twins to go by.
+ */
+export function twinPicker(entry: FaceKeyObject, geometry: Mesh["geometry"]): ((v: number, candidates: number[]) => number) | null {
+  if (!entry.twins) return null;
+  const who = ints(entry.twins.points);
+  const first = ints(entry.twins.first);
+  const near = floats(entry.twins.near);
+  const ring = new Map<number, Float32Array>();
+  who.forEach((p, k) => ring.set(p, near.subarray(first[k] * 3, first[k + 1] * 3)));
+  const position = geometry.getAttribute("position");
+  const index = geometry.getIndex();
+  let around: number[][] | null = null;
+  const neighbours = (v: number): number[] => {
+    if (!around) {
+      around = Array.from({ length: position.count }, () => []);
+      const count = index ? index.count : position.count;
+      for (let t = 0; t + 2 < count; t += 3) {
+        const tri = [0, 1, 2].map((k) => (index ? index.getX(t + k) : t + k));
+        for (const a of tri) for (const b of tri) if (a !== b) around[a].push(b);
+      }
+    }
+    return around[v];
+  };
+  return (v, candidates) => {
+    let best = candidates[candidates.length - 1];
+    let bestScore = -1;
+    const mine = neighbours(v);
+    for (const c of candidates) {
+      const theirs = ring.get(c);
+      if (!theirs) continue;
+      let score = 0;
+      for (let k = 0; k < theirs.length / 3; k++) {
+        const x = theirs[k * 3], y = theirs[k * 3 + 1], z = theirs[k * 3 + 2];
+        if (mine.some((n) => (position.getX(n) - x) ** 2 + (position.getY(n) - y) ** 2 + (position.getZ(n) - z) ** 2 <= NEIGHBOUR_NEAR ** 2)) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
       }
     }
     return best;
@@ -116,12 +179,14 @@ export function attachFaceKeys(mesh: Mesh, entry: FaceKeyObject, only?: Readonly
   const position = geometry.getAttribute("position");
   const rest = floats(entry.rest);
   const restPoints = rest.length / 3;
-  const find = pointFinder(rest);
-  // Which rest point each of the mesh's points is, or -1.
+  const findAll = pointsFinder(rest);
+  const pickTwin = twinPicker(entry, geometry);
+  // Which rest point each of the mesh's points is, or -1; at a spot with twins, the twin whose neighbours are its own.
   const of = new Int32Array(position.count).fill(-1);
   let found = 0;
   for (let v = 0; v < position.count; v++) {
-    const i = find(position.getX(v), position.getY(v), position.getZ(v));
+    const all = findAll(position.getX(v), position.getY(v), position.getZ(v));
+    const i = !all.length ? -1 : all.length > 1 && pickTwin ? pickTwin(v, all) : all[all.length - 1];
     if (i >= 0) {
       of[v] = i;
       found++;

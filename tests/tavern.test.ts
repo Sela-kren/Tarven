@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEBT, NIGHTS, Tavern, type Guest, type Item, type Station, type Target } from "../src/game/tavern";
+import { POUR_SECONDS } from "../src/game/holdwork";
 
 const SEATS = 11;
 const station = (s: Station): Target => ({ kind: "station", station: s });
@@ -55,10 +56,11 @@ describe("the day", () => {
 
   it("lets you get ready: ale pours and stew cooks while closed", () => {
     const t = new Tavern(SEATS);
-    t.interact(0, station("tap"));
     t.interact(0, station("pot"));
+    expect(t.prompt(0, station("tap"))?.hold?.work).toBe("pour");
+    t.interact(0, station("tap"));
     run(t, 9, daytime);
-    expect(t.aleReady).toBe(1);
+    expect(t.carrying[0]).toBe("ale");
     expect(t.potState).toBe("ready");
   });
 
@@ -102,7 +104,6 @@ describe("service", () => {
     guest.mood = "calm";
     t.interact(0, station("tap"));
     run(t, 2);
-    t.interact(0, station("tap"));
     expect(t.carrying[0]).toBe("ale");
     t.interact(0, { kind: "guest", id: guest.id });
     expect(t.carrying[0]).toBeNull();
@@ -126,7 +127,6 @@ describe("service", () => {
     guest.patience = guest.maxPatience * 0.3;
     t.interact(0, station("tap"));
     run(t, 2);
-    t.interact(0, station("tap"));
     t.interact(0, { kind: "guest", id: guest.id });
     expect(t.gold).toBe(4);
   });
@@ -191,13 +191,19 @@ describe("the stew pot", () => {
     expect(t.potState).toBe("burnt");
   });
 
-  it("pours ale only when the player pulls it", () => {
+  it("pours ale only when the player pulls it, held under the tap and straight into her hands", () => {
     const t = opened();
     run(t, 5);
     expect(t.aleReady).toBe(0);
+    expect(t.carrying[0]).toBeNull();
+    // Held, not pressed: the game keeps the time (holdwork.ts), the rules say how long.
+    expect(t.prompt(0, station("tap"))).toEqual({ label: "Pour ale", actionable: true, hold: { work: "pour", seconds: POUR_SECONDS, item: "ale" } });
+    const cups = t.cleanWare.cup;
     t.interact(0, station("tap"));
-    run(t, 2);
-    expect(t.aleReady).toBe(1);
+    expect(t.carrying[0]).toBe("ale");
+    expect(t.carryCount[0]).toBe(1);
+    expect(t.cleanWare.cup).toBe(cups - 1);
+    expect(t.aleReady).toBe(0);
     // The tap never runs dry.
     expect(t.tapLeft).toBe(8);
   });
@@ -359,7 +365,7 @@ function playWholeGame(pickChoice: number, tripTime: number, nights = NIGHTS.len
     cask: "barrel",
   };
   const hasWareFor = (order: Item) =>
-    order === "ale" ? t.aleReady > 0 || t.pourLeft !== null || t.cleanWare.cup > 0 : t.cleanWare.dish > 0;
+    order === "ale" ? t.aleReady > 0 || t.cleanWare.cup > 0 : t.cleanWare.dish > 0;
 
   for (let night = 0; night < nights; night++) {
     if (t.phase === "day") {
@@ -407,12 +413,13 @@ function playWholeGame(pickChoice: number, tripTime: number, nights = NIGHTS.len
       } else if (waiting.length > 0) {
         const want = waiting[0].order;
         if (want === "ale" && t.aleReady === 0) {
-          if (t.tapLeft === 0 && t.pourLeft === null) {
+          if (t.tapLeft === 0) {
             t.interact(0, station("barrel"));
             busy = tripTime;
-          } else if (t.pourLeft === null) {
+          } else {
+            // Held under the tap while it fills (holdwork.ts), then carried over.
             t.interact(0, station("tap"));
-            busy = 0.3;
+            busy = POUR_SECONDS + tripTime;
           }
         } else if (want !== "stew" || t.potState === "ready") {
           t.interact(0, station(sourceOf[want]));
@@ -488,39 +495,40 @@ describe("fixing mistakes", () => {
 });
 
 describe("the ale tray", () => {
-  /** Pours one ale and waits for it. */
+  /** Pours one ale, as the hold at the tap fills (holdwork.ts): into her hands, or onto the tray with the rest. */
   function pour(t: Tavern): void {
     t.interact(0, station("tap"));
-    run(t, 2);
   }
 
   it("holds up to three cups, poured one after another", () => {
     const t = opened();
     pour(t);
-    t.interact(0, station("tap"));
     expect(t.carryCount[0]).toBe(1);
     expect(t.prompt(0, station("tap"))?.label).toBe("Pour another ale");
+    expect(t.prompt(0, station("tap"))?.hold?.work).toBe("pour");
     pour(t);
-    expect(t.prompt(0, station("tap"))?.label).toBe("Put another ale on the tray (2/3)");
-    t.interact(0, station("tap"));
+    expect(t.carryCount[0]).toBe(2);
     pour(t);
-    t.interact(0, station("tap"));
     expect(t.carrying[0]).toBe("ale");
     expect(t.carryCount[0]).toBe(3);
-    // Full: the tap only takes a cup back now.
+    // Full: the tap only takes a cup back now, with a press.
     expect(t.prompt(0, station("tap"))?.label).toBe("Put an ale back");
+    expect(t.prompt(0, station("tap"))?.hold).toBeUndefined();
     t.interact(0, station("tap"));
     expect(t.carryCount[0]).toBe(2);
     expect(t.aleReady).toBe(1);
+    // A cup left on the bar goes back on the tray with a press, ahead of pouring a fresh one.
+    expect(t.prompt(0, station("tap"))?.label).toBe("Put another ale on the tray (3/3)");
+    t.interact(0, station("tap"));
+    expect(t.carryCount[0]).toBe(3);
+    expect(t.aleReady).toBe(0);
   });
 
   it("serves one cup at a time, and empties your hands with the last", () => {
     const t = opened();
     const guest = firstGuestSeated(t);
     pour(t);
-    t.interact(0, station("tap"));
     pour(t);
-    t.interact(0, station("tap"));
     t.interact(0, { kind: "guest", id: guest.id });
     expect(guest.status).toBe("eating");
     expect(t.carrying[0]).toBe("ale");
@@ -530,9 +538,7 @@ describe("the ale tray", () => {
   it("goes in the bin, or on the floor, all at once", () => {
     const t = opened();
     pour(t);
-    t.interact(0, station("tap"));
     pour(t);
-    t.interact(0, station("tap"));
     expect(t.prompt(0, station("bin"))?.label).toBe("Throw away the 2 ales");
     t.stumble(0);
     expect(t.carrying[0]).toBeNull();

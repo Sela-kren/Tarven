@@ -22,7 +22,6 @@ function waiting(setup: (t: Tavern) => void = () => {}): { t: Tavern; guest: Gue
   t.guestArrived(guest.id);
   t.interact(0, { kind: "station", station: "tap" });
   run(t, 2);
-  t.interact(0, { kind: "station", station: "tap" });
   return { t, guest };
 }
 

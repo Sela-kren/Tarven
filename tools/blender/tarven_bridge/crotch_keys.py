@@ -230,14 +230,21 @@ class TARVEN_PT_crotch_keys(bpy.types.Panel):
         if status:
             layout.label(text=status[:90])
         obj = crotch_object()
+        # The controls (crotch_controls.py) drive the keys' values: their numbers are what to set.
+        controls = bpy.data.objects.get("CrotchControls")
         if obj and obj.data.shape_keys:
             blocks = obj.data.shape_keys.key_blocks
             col = layout.column(align=True)
             for name in KEY_NAMES:
                 if name in blocks:
                     row = col.row(align=True)
-                    row.prop(blocks[name], "value", text=name, slider=True)
+                    if controls is not None and name in controls.keys():
+                        row.prop(controls, f'["{name}"]', text=name, slider=True)
+                    else:
+                        row.prop(blocks[name], "value", text=name, slider=True)
                     row.operator("tarven.edit_crotch_key", text="", icon="SCULPTMODE_HLT").key = name
+            if controls is not None and "Legs_Spread" in controls.keys():
+                col.prop(controls, '["Legs_Spread"]', text="Legs spread (deg)", slider=True)
             if obj.show_only_shape_key:
                 layout.operator("tarven.crotch_keys_all", text=f"Unpin {obj.active_shape_key.name}", icon="UNPINNED")
         layout.label(text=os.path.relpath(crotch_json_path(), core.repo_root()), icon="FILE")

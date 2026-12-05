@@ -1,13 +1,22 @@
-import { Group, MathUtils, Object3D, Vector3 } from "three";
+import { Euler, Group, MathUtils, Object3D, Quaternion, Vector3 } from "three";
 import { FAINT_SECONDS, REDRESS_SECONDS } from "./barwork";
-import { FIST, LOOSE_HAND } from "./battlepose";
+import { LOOSE_HAND } from "./battlepose";
+import { curlHand, findHand, handJoints, type HandBones } from "./hand";
 import { moveVector, resolveCircle, type Rect } from "./collision";
 import type { Input } from "./input";
 import { BUILT_HEFT, heftedSpring, type SoftHeft } from "./heft";
 import { Jiggle, type SpringSettings } from "./jiggle";
+import { Jump, SprintTaps, strideAfterLanding, type JumpEvent, type JumpFrame } from "./jump";
 import { BUST_SOFT_PARTS, type BustSoftPart } from "./bustbones";
 import type { Posture } from "./appearance";
 import { BUILT_LEGS, Skirt, type LegSize } from "./skirt";
+import { applyStaged, type Staged, type StagedBody } from "./stagepose";
+import { installHipBends } from "./hip";
+import { installElbowBends } from "./elbow";
+import { installKnees } from "./knee";
+import { installWrists } from "./wrist";
+import { builtJoint } from "./jointhelp";
+import { installDeltoids, raiseShoulders, restShoulders, shouldersOf, type Shoulder } from "./shoulder";
 
 /** How much the female's soft parts move, from 0 (still) up; 1 is the tuned amount. */
 export const FEMALE_JIGGLE = 1;
@@ -98,6 +107,25 @@ const SHOW_EASE = 3;
 
 const WALK_SPEED = 3.2;
 const RUN_SPEED = 5.2;
+/**
+ * Sprinting (Shift tapped twice while running, then held: jump.ts SprintTaps), RDR2's third speed: about 7 m/s, a
+ * flat-out dash. She eases into and out of it at SPRINT_EASE a second (about 0.4 s to get there), so her stride and
+ * the camera change over a few steps rather than popping.
+ */
+const SPRINT_SPEED = 7;
+const SPRINT_EASE = 6;
+/** Drunker than this she can't sprint (her legs won't have it), and a sprint already going drops back to a run. */
+const SPRINT_DRUNK_MAX = 0.5;
+/**
+ * How much of a run's lean comes from her ankles rather than her waist: the whole body, legs and all, tips forwards
+ * over the standing foot, so her head goes out ahead of her hips (RDR2's runs, agreed with the owner 2026-12-04). The
+ * rest of the lean bends at the hips as before. Only in a run (with flight); a walk stays upright.
+ */
+const ANKLE_LEAN = 0.4;
+/** How much of her speed a landing's full squash takes off for that moment (a sprint's landing is the heavy one). */
+const LAND_SLOW = 0.3;
+/** How quickly a jump's change of phase eases away any step in her hips' height (Body.poseJump), seconds. */
+const JUMP_HANDOVER = 0.05;
 const PLAYER_RADIUS = 0.3;
 /**
  * How she turns to face the way she's going: speeding up into the turn at TURN_ACCEL (radians a second, a second)
@@ -263,6 +291,8 @@ interface Stance {
 interface Gait {
   walk: Stride;
   run: Stride;
+  /** The sprint, a step on from the run (Body.pose's `sprinting` blends from the run to it). */
+  sprint: Stride;
   /** Without one, the character stands in the model's resting pose. */
   stance?: Stance;
   /** How much of the stance's standing-still pose to lay over the model's own (1, all of it, if left out). */
@@ -278,10 +308,16 @@ const PLAIN_WALK: Stride = {
 const KICK_PEAK = 0.517;
 /** How far each arm swings in across the body as it comes up in front, running, in radians. */
 const RUN_ARM_ACROSS = 0.18;
+/**
+ * Sprinting, how far each arm swings out round her bust as it comes forward (radians), at a bust whose arm spread
+ * (armSpreadFor) is SPRINT_AROUND_FULL or more; smaller busts swing out less.
+ */
+const SPRINT_ARM_AROUND = 0.45;
+const SPRINT_AROUND_FULL = 0.15;
 /** Which way round rotation.y rolls the left upper arm inwards on this rig (the right is the mirror). */
 const ARM_ROLL_SIGN = -1;
-/** The original walk at both speeds. */
-const PLAIN: Gait = { walk: PLAIN_WALK, run: PLAIN_WALK };
+/** The original walk at every speed. */
+const PLAIN: Gait = { walk: PLAIN_WALK, run: PLAIN_WALK, sprint: PLAIN_WALK };
 
 /**
  * How much sway the female walk and run have at the start, from 1 to 5:
@@ -316,12 +352,32 @@ export const WALK_STYLE_NAMES = ["plain", "light sway", "confident", "runway", "
  * a small pump, and little twist in the hips or shoulders, so the head stays level. Seen from the front or behind,
  * the elbows stand a little out from her sides and the forearms angle in, so the hands come in front of the hips
  * (armOut, armRoll).
+ *
+ * Its lean went from 0.12 to 0.25 rad (about 14°) on 2026-12-04: RDR2's runs lean the body forwards from the ankles,
+ * the head out ahead of the hips (ANKLE_LEAN), more the faster they go. The rest of its look is as the clips had it.
  */
 const RUN_2: Stride = {
   rate: 2.9, thighSwing: 0.6, thighBias: 0.22, kneeBend: 1.6, heelKick: 1.0, frontKnee: 0.7, stanceKnee: 0.4,
-  flight: 1, armSwing: 0.4, armBias: -0.12, elbow: 1.3, elbowFlick: 0.12, bounce: 0.02, lean: 0.12, hipRoll: 0.07,
+  flight: 1, armSwing: 0.4, armBias: -0.12, elbow: 1.3, elbowFlick: 0.12, bounce: 0.02, lean: 0.25, hipRoll: 0.07,
   hipShift: 0.025, hipTwist: 0.1, shoulderTwist: 0.12, shoulderRoll: 0.03, crossover: 0.07, plant: 0, hipLead: 0.1,
   armDangle: 0.2, armOut: 0.22, armRoll: 0.28, pace: 1,
+};
+/**
+ * Her sprint (2026-12-04, after RDR2's): the run pushed flat out. Leaning further from the ankles (0.35 rad, about
+ * 20°), a longer stride (fewer strides a metre, but at 7 m/s they still come quicker than the run's), the knee driven
+ * higher in front and the heel kicked up under her behind, and a strong pump of the arms, elbows held near square,
+ * driving straight forwards and back rather than across her. Still hers: the feet on a narrow line, the hips with a
+ * little sway, the elbows tucked in.
+ */
+const SPRINT_2: Stride = {
+  rate: 2.45, thighSwing: 0.74, thighBias: 0.36, kneeBend: 1.8, heelKick: 1.35, frontKnee: 0.8, stanceKnee: 0.42,
+  flight: 1, armSwing: 0.85, armBias: -0.2, elbow: 1.25, elbowFlick: 0.2, bounce: 0.03, lean: 0.35, hipRoll: 0.06,
+  hipShift: 0.02, hipTwist: 0.12, shoulderTwist: 0.16, shoulderRoll: 0.03, crossover: 0.06, plant: 0, hipLead: 0.1,
+  // Arms pumping hard forward and back, the hands closed (SPRINT_FIST); the front arm swings out round her bust
+  // (SPRINT_ARM_AROUND) and stops below her chin, and the back one drives past her hip. 2026-12-04: the user found the
+  // first sprint off and its arms going through her bust; pumped straight and high (armSwing 1, elbows tucked in)
+  // they went through it at every cup from F.
+  armDangle: 0.1, armOut: 0.12, armRoll: 0.1, pace: 1,
 };
 const RUN_5: Stride = {
   rate: 2.2, thighSwing: 0.7, thighBias: 0.26, kneeBend: 1.55, heelKick: 0.6, frontKnee: 0.75, stanceKnee: 0.42,
@@ -336,8 +392,11 @@ function blendStride(a: Stride, b: Stride, t: number): Stride {
   return out;
 }
 
-const STYLE_ANCHORS: Record<1 | 2 | 3 | 5, { walk: Stride; run: Stride }> = {
-  1: { walk: PLAIN_WALK, run: PLAIN_WALK },
+/** The strutting run's sprint: most of the way to hers, keeping a little of the strut's swing. */
+const SPRINT_5 = blendStride(RUN_5, SPRINT_2, 0.7);
+
+const STYLE_ANCHORS: Record<1 | 2 | 3 | 5, { walk: Stride; run: Stride; sprint: Stride }> = {
+  1: { walk: PLAIN_WALK, run: PLAIN_WALK, sprint: PLAIN_WALK },
   2: {
     // The walk to go with the reference run (RUN_2): the same subtle feminine look, the feet on a near line, a light
     // sway of the hips that the shoulders barely answer, and relaxed, slightly bent arms.
@@ -348,6 +407,7 @@ const STYLE_ANCHORS: Record<1 | 2 | 3 | 5, { walk: Stride; run: Stride }> = {
       hipLead: 0.12, armDangle: 0.45, armOut: 0, armRoll: 0, pace: 0.92,
     },
     run: RUN_2,
+    sprint: SPRINT_2,
   },
   3: {
     // Confident: chest up and shoulders back (the upper body leans back a touch), a firm, even step, the hips
@@ -360,6 +420,7 @@ const STYLE_ANCHORS: Record<1 | 2 | 3 | 5, { walk: Stride; run: Stride }> = {
       plant: 1, hipLead: 0.25, armDangle: 0.7, armOut: 0, armRoll: 0, pace: 0.88,
     },
     run: blendStride(RUN_2, RUN_5, 1 / 3),
+    sprint: blendStride(SPRINT_2, SPRINT_5, 1 / 3),
   },
   5: {
     walk: {
@@ -369,18 +430,23 @@ const STYLE_ANCHORS: Record<1 | 2 | 3 | 5, { walk: Stride; run: Stride }> = {
       hipLead: 0.4, armDangle: 0.85, armOut: 0, armRoll: 0, pace: 0.7,
     },
     run: RUN_5,
+    sprint: SPRINT_5,
   },
 };
 
-/** The walk and run for a style level from 1 to 5; fractions blend between levels. */
-export function styledStrides(level: number): { walk: Stride; run: Stride } {
+/** The walk, run and sprint for a style level from 1 to 5; fractions blend between levels. */
+export function styledStrides(level: number): { walk: Stride; run: Stride; sprint: Stride } {
   const l = MathUtils.clamp(level, 1, 5);
   const [from, to, t] = l <= 2
     ? [STYLE_ANCHORS[1], STYLE_ANCHORS[2], l - 1]
     : l <= 3
       ? [STYLE_ANCHORS[2], STYLE_ANCHORS[3], l - 2]
       : [STYLE_ANCHORS[3], STYLE_ANCHORS[5], (l - 3) / 2];
-  return { walk: blendStride(from.walk, to.walk, t), run: blendStride(from.run, to.run, t) };
+  return {
+    walk: blendStride(from.walk, to.walk, t),
+    run: blendStride(from.run, to.run, t),
+    sprint: blendStride(from.sprint, to.sprint, t),
+  };
 }
 
 /**
@@ -509,13 +575,20 @@ const CARRY_UPPER_ARM = 0.3;
 const CARRY_ELBOW = 0.95;
 /** Her hands curled a little more round the tray than they hang loose (0 open, 1 a fist). */
 const CARRY_GRIP = 0.35;
+/** How far her fingers close sprinting (curlHands; LOOSE_HAND at rest, CARRY_GRIP holding something). */
+const SPRINT_FIST = 0.75;
 const CARRY_POSITION = new Vector3(0, 1.02, -0.42);
 const SIT_THIGH = 1.5;
 const SIT_KNEE = 1.5;
 const SIT_UPPER_ARM = 0.3;
 const SIT_ELBOW = 0.8;
 /** How far the hips sit above the seat surface. */
-const SIT_CLEARANCE = 0.07;
+// (2026-12-05: 0.07 before her hip joints moved 3 cm forwards, which left the backs of her thighs lower under the joint;
+// knee.ts / hip.ts, Tarven's joint_pivots.py.)
+// (2026-12-05, later) 0.13: her hip joint is 6 cm lower now (at her pubic bone, Tarven's joint_pivots.py) and her rear
+// turns with her thighs from 4 cm under it (hip_bones.py), so sat down the backs of her thighs and her rear are 4.0 cm
+// further under her hips' bone (measured in Blender on the master, 17.3 to 21.3 cm).
+const SIT_CLEARANCE = 0.13;
 
 function requirePart(root: Object3D, name: string): Object3D {
   const part = root.getObjectByName(name);
@@ -558,8 +631,11 @@ export class Body {
   private readonly upperArmR: Object3D;
   private readonly foreArmL: Object3D;
   private readonly foreArmR: Object3D;
-  /** Each hand's fingers, their tips and thumb: right, then left. A body built before the fingers had bones has none. */
-  private readonly hands: readonly (readonly [Object3D | undefined, Object3D | undefined, Object3D | undefined])[];
+  /**
+   * Each hand (hand.ts): right, then left. Her wrist and every finger joint, or on a body built before them, the three
+   * bones of the old hand (or none).
+   */
+  private readonly hands: readonly [HandBones, HandBones];
   // Only characters with loose hair have these bones.
   private readonly bun: Object3D | undefined;
   private readonly strandL: Object3D | undefined;
@@ -576,11 +652,41 @@ export class Body {
   /** What she's acting out right now, and how far through it (0 to 1). */
   private acting: { kind: Act; done: number } | null = null;
   /** A show pose held over the standing pose, and how far it's on (0 to 1); `showHeld` false lets it ease off. */
+  /**
+   * Laid over her pose every frame after what she's acting out (and before a staged scene's pose), if set: her phone
+   * held up and a photo pose with it (phonecam.ts, selfie.ts). It sets her bones itself, by name.
+   */
+  overlay: (() => void) | null = null;
+  /** Each side's collarbone and the upper arm under it (shoulder.ts), or none. */
+  private readonly shoulders: Shoulder[];
   private show: ShowPose | null = null;
   private showAmount = 0;
   private showHeld = false;
   /** The root's own turn as loaded, for a pose that turns her round to add to. */
   private readonly rootTurn: number;
+  /** A jump going on (jump.ts), or null. */
+  private jump: JumpFrame | null = null;
+  /**
+   * Smoothing the jump's hand-overs: where her hips were last frame, the jump phase they were posed in, and how far
+   * the hips still have to make up from a change of phase (eased away over JUMP_HANDOVER), so the gait handing over
+   * to the dip, the dip to the air and the air to the landing never jolt her up or down in one frame.
+   */
+  private lastHipsY: number | null = null;
+  private lastJumpPhase: JumpFrame["phase"] | null = null;
+  private jumpCarry = 0;
+  /** The last frame's length, from `advance`, for easing within a pose. */
+  private frameTime = 0;
+  /** A held pose from a scene in the room (stagepose.ts), laid over everything at the end of `pose`; null with none. */
+  private staged: Staged | null = null;
+  /** Whether the last frame was staged, so the root goes back to its rest the frame it stops. */
+  private stagedOn = false;
+  /** The root's place, turn and size as loaded, which a staged pose moves and puts back. */
+  private readonly rootRest: { position: Vector3; rotation: Euler; scale: Vector3 };
+  /** Where the hips sit side to side at rest: a staged pose stands them there, as the picture's copy stood. */
+  private readonly hipsBaseX: number;
+  /** The bones a staged pose sets (battlepose.ts PoseBones), and what the walk pose had them at, to blend from. */
+  private readonly stageBones: StagedBody["bones"];
+  private readonly stageFrom = new Map<Object3D, Quaternion>();
 
   constructor(model: Object3D, name: string) {
     this.name = name;
@@ -605,9 +711,16 @@ export class Body {
     this.upperArmR = part("UpperArm_R");
     this.foreArmL = part("ForeArm_L");
     this.foreArmR = part("ForeArm_R");
-    this.hands = (["R", "L"] as const).map((side) =>
-      (["HandFingers", "HandTips", "HandThumb"] as const).map((bone) => model.getObjectByName(`${name}_${bone}_${side}`)) as [Object3D | undefined, Object3D | undefined, Object3D | undefined],
-    );
+    this.hands = [findHand(model, name, "R"), findHand(model, name, "L")];
+    // Her collarbones, if her rig has them (shoulder.ts): none on a man's, or on a model built before them.
+    this.shoulders = shouldersOf(model, name);
+    // Her hip and elbow bends (hip.ts, elbow.ts) follow her thighs and forearms whoever poses them, if her rig has them.
+    installHipBends(model, name);
+    installElbowBends(model, name);
+    // Her knees', wrists' and deltoids' corrective bones (knee.ts, wrist.ts, shoulder.ts; 2026-12-05) likewise.
+    installKnees(model, name);
+    installWrists(model, name);
+    installDeltoids(model, name);
     this.bun = model.getObjectByName(`${name}_Bun`);
     this.strandL = model.getObjectByName(`${name}_Strand_L`);
     this.strandR = model.getObjectByName(`${name}_Strand_R`);
@@ -624,6 +737,16 @@ export class Body {
       if (bone && settings) this.jiggles.push(new Jiggle(bone, settings, name === "Female" ? FEMALE_JIGGLE : 1));
     }
     this.skirt = this.findSkirt();
+    this.rootRest = { position: this.root.position.clone(), rotation: this.root.rotation.clone(), scale: this.root.scale.clone() };
+    this.hipsBaseX = this.hips.position.x;
+    const [right, left] = this.hands;
+    this.stageBones = {
+      hips: this.hips, torso: this.torso, head: this.head,
+      upperL: this.upperArmL, upperR: this.upperArmR, foreL: this.foreArmL, foreR: this.foreArmR,
+      thighL: this.thighL, thighR: this.thighR, shinL: this.shinL, shinR: this.shinR,
+      fingersL: left.legacy.fingers, fingersR: right.legacy.fingers, tipsL: left.legacy.tips, tipsR: right.legacy.tips,
+      thumbL: left.legacy.thumb, thumbR: right.legacy.thumb, handL: left, handR: right,
+    };
   }
 
   private findSkirt(): Skirt | null {
@@ -710,14 +833,21 @@ export class Body {
     this.gait = feminine(this.style);
   }
 
-  /** The stride rate for a blend between walking (0) and running (1). */
-  strideRate(running: number): number {
-    return MathUtils.lerp(this.gait.walk.rate, this.gait.run.rate, running);
+  /** The stride rate for a blend between walking (0) and running (1), and on from the run to a sprint (1). */
+  strideRate(running: number, sprinting = 0): number {
+    const { lerp } = MathUtils;
+    return lerp(lerp(this.gait.walk.rate, this.gait.run.rate, running), this.gait.sprint.rate, sprinting);
   }
 
-  /** Moving speed as a share of normal, for a blend between walking (0) and running (1). */
-  pace(running: number): number {
-    return MathUtils.lerp(this.gait.walk.pace, this.gait.run.pace, running);
+  /** Moving speed as a share of normal, for a blend between walking (0) and running (1), and on to a sprint (1). */
+  pace(running: number, sprinting = 0): number {
+    const { lerp } = MathUtils;
+    return lerp(lerp(this.gait.walk.pace, this.gait.run.pace, running), this.gait.sprint.pace, sprinting);
+  }
+
+  /** A jump going on (jump.ts), laid over her gait by `pose`; null with none. */
+  setJump(frame: JumpFrame | null): void {
+    this.jump = frame;
   }
 
   /**
@@ -759,15 +889,16 @@ export class Body {
     }
   }
 
-  /** Curls both hands from open (0) to a fist (1), the way the fight picture does (battlepose.ts `applyPose`). */
+  /**
+   * Curls both hands from open (0) to a fist (1), the way the fight picture does (battlepose.ts `applyPose`): every
+   * finger joint and the thumb's (hand.ts curledShape: the little finger closes first, the index last), the wrists
+   * straight.
+   */
   private curlHands(curl: number): void {
-    this.hands.forEach(([fingers, tips, thumb], i) => {
-      // Mirrored for the left hand.
-      const s = i === 0 ? 1 : -1;
-      fingers?.rotation.set(0, 0, -FIST.fingers * curl * s);
-      tips?.rotation.set(0, 0, -FIST.tips * curl * s);
-      thumb?.rotation.set(FIST.thumb[0] * curl, FIST.thumb[1] * curl * s, FIST.thumb[2] * curl * s);
-    });
+    for (const hand of this.hands) {
+      hand.hand?.quaternion.identity();
+      curlHand(hand, curl);
+    }
   }
 
   /** Lays the reaction to a touch over the pose just set. */
@@ -939,8 +1070,175 @@ export class Body {
     }
   }
 
+  /**
+   * Lays a jump (jump.ts) over the gait just posed. Her legs and arms are blended to the jump's own pose by its weight
+   * (eased in through the dip, out through the landing, so it hands back to the gait without a hitch); the knees'
+   * give (squash) goes on top of whatever the legs are doing, and her hips are set so a foot stays on the floor
+   * until she leaves it, then ride the arc. Leg angles are worked out against the floor (the pelvis's own tip taken
+   * off), so a leaning run doesn't skew them. Positive X swings a limb forwards; a shin's negative X bends the knee.
+   */
+  private poseJump(jump: JumpFrame, carrying: number): void {
+    const { lerp, smoothstep, clamp } = MathUtils;
+    const { phase, squash, weight: w, air: a, leap, lead, rise } = jump;
+    // Through the air: the knees come up most at the top (tuck), the legs reach for the floor at the end (late), and
+    // the push-off leg folds up behind soon after leaving it (early).
+    const tuck = Math.sin(Math.PI * a);
+    const late = smoothstep(a, 0.55, 1);
+    const early = smoothstep(a, 0, 0.35);
+    const hipsBefore = this.hips.rotation.x;
+    const torsoBefore = this.torso.rotation.x;
+
+    // The body: a standing jump stretches up straight off the floor, stays upright over the top and folds a little
+    // forwards to land; a leap leans into it. The dip and the landing squash bend her forwards at the hips.
+    const bodyLean = lerp(-0.04 + 0.04 * tuck - 0.1 * late, -0.07, leap);
+    const squashLean = phase === "crouch" ? 0.3 : 0.22;
+    this.hips.rotation.x -= 0.12 * squash;
+    this.torso.rotation.x += bodyLean * w - squashLean * squash + 0.12 * squash;
+    const pelvis = this.hips.rotation.x;
+
+    // The legs, as angles from straight down. Standing jump: both legs together, straight as she pushes off, knees
+    // tucking up at the top (one a touch higher, so it isn't stiffly mirrored), reaching down a little bent to land.
+    // Leap: the leading leg's knee driven up in front, the push-off leg trailing behind with its heel kicked up,
+    // both tucking at the top, the leading foot coming down under her to land.
+    const legs = (leading: boolean, side: number): [number, number] => {
+      const standThigh = lerp(0.06, 0.24, a) + (0.5 + 0.05 * side) * tuck;
+      const standShin = -(lerp(0.1, 0.38, a) + 0.9 * tuck);
+      const leapThigh = leading ? lerp(0.72, 0.4, late) + 0.18 * tuck : lerp(-0.45, -0.18, a) + 0.22 * tuck;
+      const leapShin = leading
+        ? -(lerp(0.6, 0.28, late) + 0.4 * tuck)
+        : -(lerp(0.15, 1.05, early) + 0.35 * tuck - 0.35 * late);
+      return [lerp(standThigh, leapThigh, leap), lerp(standShin, leapShin, leap)];
+    };
+    const [thighL, shinL] = legs(lead === 1, 1);
+    const [thighR, shinR] = legs(lead === -1, -1);
+    // The knees' give: the thighs come forwards and the shins fold back about as far again, so the feet stay under her.
+    // Landing a leap it's the leading leg, the one she comes down on, that takes it; the trailing one, still swinging
+    // through behind, gives less (or its toe would drive into the floor).
+    // (The gait's own thigh angles keep their line to the floor as the dip tips the pelvis.)
+    const tipped = pelvis - hipsBefore;
+    const trailGive = phase === "land" ? 1 - 0.5 * leap : 1;
+    const giveL = squash * (lead === 1 ? 1 : trailGive);
+    const giveR = squash * (lead === -1 ? 1 : trailGive);
+    this.thighL.rotation.x = lerp(this.thighL.rotation.x - tipped, thighL - pelvis, w) + 0.6 * giveL;
+    this.thighR.rotation.x = lerp(this.thighR.rotation.x - tipped, thighR - pelvis, w) + 0.6 * giveR;
+    this.shinL.rotation.x = lerp(this.shinL.rotation.x, shinL, w) - 1.2 * giveL;
+    this.shinR.rotation.x = lerp(this.shinR.rotation.x, shinR, w) - 1.2 * giveR;
+
+    // The arms (not while carrying, when they hold the tray). Standing: swung back in the dip, flung up and forwards
+    // as she pushes off, lowering through the air, held a little out in front and to the sides to land. Leap: they
+    // pump as in a run, the arm opposite the leading leg forwards, opening out a little at the top for balance.
+    const free = 1 - carrying;
+    if (free > 0) {
+      const arm = (upper: Object3D, fore: Object3D, forwards: boolean, outSign: number) => {
+        // (The swing up carries on into the first of the air, rather than all being done in the quick push.)
+        const standX = 0.35 + 0.35 * smoothstep(a, 0, 0.25) - 0.3 * smoothstep(a, 0.3, 1);
+        const standOut = 0.12 + 0.2 * a;
+        const standElbow = 1.0 + 0.1 * a;
+        const leapX = forwards ? lerp(0.85, 0.45, late) : lerp(-0.7, -0.35, late);
+        const leapOut = 0.08 + 0.22 * tuck;
+        const leapElbow = forwards ? 1.35 : 1.05;
+        const x = lerp(standX, leapX, leap);
+        const out = lerp(standOut, leapOut, leap);
+        const elbow = lerp(standElbow, leapElbow, leap);
+        // The dip throws the arms back (less for a leap's quick gather); the landing brings them forwards and out.
+        const swingBack = phase === "crouch" ? -1.9 * (1 - 0.6 * leap) : 0.4;
+        const spread = phase === "crouch" ? 0 : 0.18;
+        const k = w * free;
+        upper.rotation.x = lerp(upper.rotation.x, x, k) + swingBack * squash * free;
+        upper.rotation.z = lerp(upper.rotation.z, out * outSign, k) + spread * squash * outSign * free;
+        fore.rotation.x = lerp(fore.rotation.x, elbow, k) + 0.15 * squash * free;
+      };
+      // Positive Z swings the left arm in and the right arm out.
+      arm(this.upperArmL, this.foreArmL, lead === -1, -1);
+      arm(this.upperArmR, this.foreArmR, lead === 1, 1);
+    }
+
+    // The head keeps the gaze level over whatever the body did.
+    this.head.rotation.x -= (this.hips.rotation.x - hipsBefore + this.torso.rotation.x - torsoBefore) * HEAD_STEADY;
+
+    // Her hips: on the floor, as low as the lower foot lets them (so it neither floats nor sinks as the knees bend);
+    // in the air, on the arc, rising off the floor's hold as she leaves it and settling back onto it to land.
+    const hipRoll = this.hips.rotation.z;
+    const grounded = this.hipsBaseY -
+      softMin(this.footHeight(this.thighL, this.shinL, hipRoll), this.footHeight(this.thighR, this.shinR, hipRoll), FOOT_HANDOVER);
+    const y = phase === "air"
+      ? lerp(grounded, this.hipsBaseY, tuck) + rise
+      : lerp(this.hips.position.y, grounded, phase === "land" ? clamp(Math.max(w, squash * 3), 0, 1) : w);
+    // Wherever a new phase would start them off from where they just were, the difference is eased away.
+    if (phase !== this.lastJumpPhase && this.lastHipsY !== null) this.jumpCarry = this.lastHipsY - y;
+    this.jumpCarry *= Math.exp(-this.frameTime / JUMP_HANDOVER);
+    this.lastJumpPhase = phase;
+    this.hips.position.y = y + this.jumpCarry;
+  }
+
+  /**
+   * Holds a scene's pose on this body in the room (stagepose.ts), or with null lets it go: from the next `pose` it's
+   * laid over the walk pose by its weight, and the root goes back to its rest once it's off. The caller eases the
+   * weight in and out (livescene.ts), and stands the body's group at the scene's anchor.
+   */
+  setStaged(staged: Staged | null): void {
+    this.staged = staged;
+  }
+
+  /** The staged pose held on this body now, or null. */
+  get stagedPose(): Staged | null {
+    return this.staged;
+  }
+
+  /**
+   * Lays the staged pose over everything else posed this frame (the walk, a show pose, a reaction, an act, a jump):
+   * every bone it moves set outright, then, under full weight, eased back towards where the walk pose had it (a slerp
+   * of each bone's turn), and the root moved to its place in the scene the same share of the way.
+   */
+  private poseStaged(): void {
+    const staged = this.staged;
+    const w = staged ? MathUtils.clamp(staged.weight, 0, 1) : 0;
+    const rest = this.rootRest;
+    if (!staged || w <= 0) {
+      if (this.stagedOn) {
+        this.root.position.copy(rest.position);
+        this.root.rotation.copy(rest.rotation);
+        this.root.scale.copy(rest.scale);
+        this.stagedOn = false;
+      }
+      return;
+    }
+    this.stagedOn = true;
+    // Every bone the staged pose sets, her hands' wrists and finger joints among them (hand.ts).
+    const bones = [
+      ...Object.values(this.stageBones).filter((bone): bone is Object3D => bone instanceof Object3D),
+      ...this.hands.flatMap(handJoints),
+    ];
+    for (const bone of bones) {
+      const from = this.stageFrom.get(bone);
+      if (from) from.copy(bone.quaternion);
+      else this.stageFrom.set(bone, bone.quaternion.clone());
+    }
+    const hipsFrom = this.hips.position.clone();
+    // The root as the walk pose left it: at its rest, turned by a show pose (poseShow sets its turn each frame).
+    const from = staged.from;
+    const unit = staged.stageScale ?? 1;
+    const rootFrom = from
+      ? { position: new Vector3(from.x, from.y, from.z).multiplyScalar(unit), quaternion: new Quaternion().setFromEuler(new Euler(from.pitch, from.yaw, from.roll, "YXZ")) }
+      : { position: rest.position.clone(), quaternion: new Quaternion().setFromEuler(new Euler(rest.rotation.x, this.root.rotation.y, rest.rotation.z, rest.rotation.order)) };
+    this.hips.position.x = this.hipsBaseX;
+    applyStaged(
+      { root: this.root, bones: this.stageBones, female: this.name === "Female", hipsBaseY: this.hipsBaseY, hipsBaseZ: this.hipsBaseZ, legLength: this.legLength },
+      staged,
+    );
+    if (staged.sway) this.hips.rotation.y += staged.sway;
+    this.root.scale.copy(rest.scale).multiplyScalar(MathUtils.lerp(1, staged.scale ?? 1, w));
+    if (staged.lift) this.skirt?.setLift(staged.lift.front * w, staged.lift.back * w);
+    if (w >= 1) return;
+    for (const bone of bones) bone.quaternion.slerpQuaternions(this.stageFrom.get(bone)!, bone.quaternion.clone(), w);
+    this.hips.position.lerpVectors(hipsFrom, this.hips.position.clone(), w);
+    this.root.position.lerpVectors(rootFrom.position, this.root.position.clone(), w);
+    this.root.quaternion.slerpQuaternions(rootFrom.quaternion, this.root.quaternion.clone(), w);
+  }
+
   advance(dt: number): void {
     this.clock += dt;
+    this.frameTime = dt;
     if (this.show && !this.showHeld) {
       this.showAmount -= dt * SHOW_EASE;
       if (this.showAmount <= 0) {
@@ -965,12 +1263,16 @@ export class Body {
   /**
    * The limbs swing on X; the hips, torso and head also roll on Z and turn on Y, the thighs turn on Z
    * to step in, and the arms turn on Z only to hang straight while the body sways.
-   * `carrying`, `sit` and `running` run from 0 to 1 and blend over the walk cycle.
+   * `carrying`, `sit` and `running` run from 0 to 1 and blend over the walk cycle; `sprinting` (0 to 1) blends on from
+   * the run to the sprint.
    */
-  pose(stride: number, swing: number, carrying = 0, sit = 0, running = 0): void {
+  pose(stride: number, swing: number, carrying = 0, sit = 0, running = 0, sprinting = 0): void {
     const { lerp } = MathUtils;
-    const { walk, run } = this.gait;
-    const g = (key: keyof Stride) => lerp(walk[key], run[key], running);
+    // Every pose below (and her phone's arm, selfie.ts) turns her upper arms from her torso, the collarbones at rest;
+    // they rise with the arms once it's all laid on (raiseShoulders, at the end).
+    restShoulders(this.shoulders);
+    const { walk, run, sprint } = this.gait;
+    const g = (key: keyof Stride) => lerp(lerp(walk[key], run[key], running), sprint[key], sprinting);
     // At stride 0 both feet pass under the body; the left leg is forwards for the first half of the cycle.
     const phase = Math.sin(stride);
     const lift = Math.cos(stride);
@@ -997,13 +1299,16 @@ export class Body {
     const lead = g("hipLead");
     const hipRoll = Math.cos(stride + lead) * g("hipRoll") * moving + s.hipRoll * shifting;
     this.hips.rotation.z = hipRoll;
-    // A run leans the whole body from the feet, not just the chest: half the lean tips the pelvis (the thighs
-    // take it back, so the legs keep their swing) and half the chest. It leans most as the body comes down onto
-    // the standing leg (the feet passing) and straightens a little in the air.
+    // A run leans the whole body from the feet, not just the chest. ANKLE_LEAN of it tips her whole body, legs and
+    // all, forwards over her feet (the pelvis tips and the thighs go with it, so the feet trail the hips and the head
+    // goes out ahead of them); of the rest, half tips the pelvis (the thighs take that back, so the legs keep their
+    // swing) and half the chest. It leans most as the body comes down onto the standing leg (the feet passing) and
+    // straightens a little in the air.
     const flight = g("flight") * moving;
     const lean = g("lean") * moving * (1 + 0.3 * flight * (Math.hypot(lift, RAMP_EASE / 2) - 0.5));
-    const pelvisLean = lean * 0.5 * flight;
-    this.hips.rotation.x = -arch - pelvisLean;
+    const ankleLean = lean * ANKLE_LEAN * flight;
+    const pelvisLean = (lean - ankleLean) * 0.5 * flight;
+    this.hips.rotation.x = -arch - pelvisLean - ankleLean;
     // Tipping the pelvis carries the waist forwards; the hips move back by as much, so her upper body stays over
     // her feet where it stood, and only her rear and the small of her back change.
     this.hips.position.z = this.hipsBaseZ + Math.sin(arch) * this.torso.position.y;
@@ -1013,7 +1318,7 @@ export class Body {
     this.torso.rotation.z = -hipRoll - lift * g("shoulderRoll") * moving - s.shoulderRoll * shifting;
     this.torso.rotation.y =
       -this.hips.rotation.y + phase * g("shoulderTwist") * moving + s.shoulderTwist * settled;
-    this.torso.rotation.x = -(lean - pelvisLean) + breath + arch * ARCH_CHEST + chestLean;
+    this.torso.rotation.x = -(lean - pelvisLean - ankleLean) + breath + arch * ARCH_CHEST + chestLean;
     this.head.rotation.z = -(this.hips.rotation.z + this.torso.rotation.z) * HEAD_STEADY + s.headTilt * settled;
     this.head.rotation.y = -(this.hips.rotation.y + this.torso.rotation.y) * HEAD_STEADY;
     this.head.rotation.x = -(this.hips.rotation.x + this.torso.rotation.x) * HEAD_STEADY;
@@ -1081,7 +1386,10 @@ export class Body {
     const dangle = -(this.hips.rotation.z + this.torso.rotation.z) * g("armDangle") * moving;
     // Positive Z swings the left arm in and the right arm out. Running, each hand swings in across the body as it
     // comes up in front, with the chest turning the same way.
-    const across = RUN_ARM_ACROSS * flight;
+    // Sprinting, the other way: each arm swings out round her bust as it comes forward, by more for a bigger bust
+    // (her build's arm spread, armSpread, which is mostly her bust), since pumped straight it went through it.
+    const around = SPRINT_ARM_AROUND * Math.min(1, this.armSpread / SPRINT_AROUND_FULL) * sprinting * swing;
+    const across = RUN_ARM_ACROSS * flight * (1 - sprinting) - around;
     // Her arms hang behind her bust, standing still, so only her build's share of the spread holds there (Posture's
     // standSpread); swinging forwards walking, they clear the whole of it.
     const spread = lerp(this.armSpread, this.posture.standSpread ?? this.armSpread, hanging);
@@ -1108,11 +1416,21 @@ export class Body {
     }
     this.upperArmR.rotation.y = HAND_ON_HIP.upper.y * hand - ARM_ROLL_SIGN * armRoll;
     // Her fingers curl a little, as a hand at rest does, instead of standing out straight and fanned.
-    this.curlHands(MathUtils.lerp(LOOSE_HAND, CARRY_GRIP, carrying));
+    // Sprinting, they close to a loose fist, as a sprinter's do, rather than fanning open at the end of each pump.
+    this.curlHands(MathUtils.lerp(MathUtils.lerp(LOOSE_HAND, SPRINT_FIST, sprinting * swing), CARRY_GRIP, carrying));
 
+    if (this.jump && sit === 0) this.poseJump(this.jump, carrying);
+    else this.lastJumpPhase = null;
+    this.lastHipsY = this.hips.position.y;
     this.poseShow();
     this.poseReaction();
     this.poseAct();
+    // Her phone held up, and a photo pose with it (selfie.ts, set by phonecam.ts), before a staged scene's pose.
+    this.overlay?.();
+    this.poseStaged();
+    // Her shoulders rise with her arms past shoulder height, the arms still pointing as posed (shoulder.ts): her
+    // armpits open instead of pinching (2026-12-05).
+    raiseShoulders(this.shoulders);
     this.swayHair(stride, moving);
     this.skirt?.solve(this.skirtTime);
     this.skirtTime = 0;
@@ -1141,6 +1459,12 @@ export class Sibling {
   private swing = 0;
   private carry = 0;
   private running = 0;
+  /** How far into a sprint she is, 0 to 1, eased (SPRINT_EASE); `sprintTaps` says whether she's meant to be. */
+  private sprinting = 0;
+  private readonly sprintTaps = new SprintTaps();
+  /** Her jump (jump.ts), and what it did this frame (for its sounds). */
+  private readonly jumper = new Jump();
+  private jumpNews: JumpEvent | null = null;
   private held: Object3D | null = null;
   /** How drunk the sibling is, from 0 to 1, as last given to `move`. */
   private drunk = 0;
@@ -1200,6 +1524,16 @@ export class Sibling {
     this.body.react(kind, soft, strength);
   }
 
+  /** Holds a scene's pose on her in the room, or with null lets it go: see `Body.setStaged` (livescene.ts). */
+  setStaged(staged: Staged | null): void {
+    this.body.setStaged(staged);
+  }
+
+  /** Lays something over her pose every frame (her phone, phonecam.ts), or with null stops: see `Body.overlay`. */
+  setOverlay(overlay: (() => void) | null): void {
+    this.body.overlay = overlay;
+  }
+
   /** Call after a new look reshapes this sibling's body. */
   refreshBody(legSize?: LegSize, armSpread?: number, posture?: Posture, heft?: SoftHeft): void {
     this.body.refreshRest(legSize, armSpread, posture, heft);
@@ -1232,6 +1566,41 @@ export class Sibling {
     return this.running;
   }
 
+  /** How far into a sprint she is, 0 to 1, eased in and out over about 0.4 s: the sprint camera follows it. */
+  get sprintAmount(): number {
+    return this.sprinting;
+  }
+
+  /**
+   * Jumps (Space), unless she's already in one: straight up from standing, a forward leap from a walk or run that
+   * keeps her speed (jump.ts). The caller checks she's free to (not in a scene, on the stairs, at a held job).
+   * Returns whether she jumped.
+   */
+  jump(): boolean {
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    return this.jumper.begin({
+      leap: speed / RUN_SPEED,
+      sprint: this.sprinting,
+      // The leg that's forwards now leads (the left in the first half of the stride), so the gait flows into it.
+      lead: Math.sin(this.stride) >= 0 ? 1 : -1,
+    });
+  }
+
+  /** Whether she's in a jump: the dip, the air or the landing. */
+  get jumping(): boolean {
+    return this.jumper.active;
+  }
+
+  /** Whether her feet are off the floor. */
+  get airborne(): boolean {
+    return this.jumper.airborne;
+  }
+
+  /** What her jump did this frame: "takeoff", "land", "done", or null. For its sounds. */
+  get jumpEvent(): JumpEvent | null {
+    return this.jumpNews;
+  }
+
   /** Puts a model in the sibling's hands, or empties them with null. */
   hold(model: Object3D | null): void {
     if (this.held) this.root.remove(this.held);
@@ -1242,13 +1611,19 @@ export class Sibling {
     }
   }
 
-  private animate(dt: number, moving: boolean, running: boolean): void {
+  private animate(dt: number, moving: boolean, running: boolean, sprinting = false): void {
     this.swing += ((moving ? 1 : 0) - this.swing) * Math.min(1, 12 * dt);
     this.carry += ((this.held ? 1 : 0) - this.carry) * Math.min(1, 14 * dt);
     this.running += ((moving && running ? 1 : 0) - this.running) * Math.min(1, 8 * dt);
+    this.sprinting += ((moving && running && sprinting ? 1 : 0) - this.sprinting) * Math.min(1, SPRINT_EASE * dt);
+    // The jump goes on whatever else she's doing, so she always comes back down. Landing a leap, the gait picks up
+    // with the leading foot coming down under her (strideAfterLanding), so the first step after it isn't a skip.
+    this.jumpNews = this.jumper.update(dt);
+    if (this.jumpNews === "land") this.stride = strideAfterLanding(this.stride, this.jumper.lead);
+    this.body.setJump(this.jumper.frame);
     this.body.advance(dt);
     this.body.drunk = this.drunk;
-    this.body.pose(this.stride, this.swing, this.carry, 0, this.running);
+    this.body.pose(this.stride, this.swing, this.carry, 0, this.running, this.sprinting);
 
     // A drunk sways from the ankles, and pitches forwards in a stumble.
     this.drunkClock += dt;
@@ -1268,8 +1643,15 @@ export class Sibling {
 
   /** Where her eyes are, in the world, for the first-person camera (viewmode.ts). */
   eyePoint(out: Vector3): Vector3 {
+    // Her head's joint as it was built (2026-12-05: it moved 3 cm back, to where her neck bends; jointhelp.ts).
+    return builtJoint(this.body.head, out);
+  }
+
+
+  /** How her head is turned in the world (her head bone's), for the first-person camera in a scene (viewmode.ts). */
+  headTurn(out: Quaternion): Quaternion {
     this.body.head.updateWorldMatrix(true, false);
-    return this.body.head.getWorldPosition(out);
+    return this.body.head.getWorldQuaternion(out);
   }
 
   /** Shrinks her head away (or back), so the first-person camera sees out from inside it, not her hair and face. */
@@ -1313,7 +1695,14 @@ export class Sibling {
     const sinYaw = Math.sin(view.yaw);
     const direction = { x: keys.x * cosYaw + keys.z * sinYaw, z: -keys.x * sinYaw + keys.z * cosYaw };
     const pushing = direction.x !== 0 || direction.z !== 0;
-    const speed = (input.run ? RUN_SPEED : WALK_SPEED) * this.body.pace(this.running) * (1 - DRUNK_SLOW * drunk);
+    // Shift tapped twice while running, and held, sprints (jump.ts SprintTaps), so long as she keeps going forwards:
+    // in third person wherever she's sent (she turns to face it), in first person with W held.
+    const forwards = pushing && (!view.faceView || (input.up && !input.down));
+    const sprintOn = this.sprintTaps.update(dt, input.run, forwards, drunk <= SPRINT_DRUNK_MAX);
+    // A landing soaks up some of her speed for a moment (the deeper the squash, the more).
+    const landing = this.jumper.current === "land" ? (this.jumper.frame?.squash ?? 0) : 0;
+    const topSpeed = input.run ? MathUtils.lerp(RUN_SPEED, SPRINT_SPEED, this.sprinting) : WALK_SPEED;
+    const speed = topSpeed * this.body.pace(this.running, this.sprinting) * (1 - DRUNK_SLOW * drunk) * (1 - LAND_SLOW * landing);
 
     let wantX = direction.x * speed;
     let wantZ = direction.z * speed;
@@ -1333,7 +1722,7 @@ export class Sibling {
 
     let stumbled = false;
     const stumbleChance = (STUMBLE_RATE * (drunk - STUMBLE_FROM)) / (1 - STUMBLE_FROM);
-    if (this.stumbleLeft <= 0 && pushing && drunk > STUMBLE_FROM && Math.random() < stumbleChance * dt) {
+    if (this.stumbleLeft <= 0 && !this.jumper.active && pushing && drunk > STUMBLE_FROM && Math.random() < stumbleChance * dt) {
       // Lurch off roughly the way you were going.
       const angle = Math.atan2(wantZ, wantX) + (Math.random() - 0.5) * 1.6;
       this.stumbleDir.x = Math.cos(angle);
@@ -1342,7 +1731,9 @@ export class Sibling {
       stumbled = true;
     }
 
-    if (this.stumbleLeft > 0) {
+    if (this.jumper.airborne) {
+      // In the air she carries on as she left the floor: no steering a jump once it's going.
+    } else if (this.stumbleLeft > 0) {
       // A stumble throws you: the controls do nothing until you've caught yourself.
       this.stumbleLeft -= dt;
       this.velocity.x = this.stumbleDir.x * STUMBLE_SPEED;
@@ -1378,7 +1769,7 @@ export class Sibling {
       this.root.position.z = target.z;
 
       // Face the way you're going; shuffling on the spot doesn't turn you round. The model faces -Z at rest.
-      if (travelling && !view.faceView) {
+      if (travelling && !view.faceView && !this.jumper.airborne) {
         // Sober she turns towards where she's being sent (her feet catch up as she turns); drunk, wherever she's
         // actually lurching.
         const desired = drunk > 0 || !pushing ? Math.atan2(-vx, -vz) : Math.atan2(-direction.x, -direction.z);
@@ -1401,11 +1792,13 @@ export class Sibling {
         this.root.rotation.y = this.heading;
       }
       const limp = 1 + DRUNK_LIMP * drunk * Math.sin(t * 3.1);
-      this.stride += pace * this.body.strideRate(this.running) * limp * dt;
+      // The stride holds from the dip to touchdown: her legs are the jump's then, and pick the gait up on landing.
+      const legsFree = this.jumper.current !== "crouch" && !this.jumper.airborne;
+      if (legsFree) this.stride += pace * this.body.strideRate(this.running, this.sprinting) * limp * dt;
     }
 
     if (view.faceView) this.face(view.yaw);
-    this.animate(dt, travelling || pace > 0.15, input.run);
+    this.animate(dt, travelling || pace > 0.15, input.run, sprintOn);
     return stumbled;
   }
 }

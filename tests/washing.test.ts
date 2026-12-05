@@ -29,7 +29,6 @@ function seated(t: Tavern): Guest {
 function serveAle(t: Tavern, guest: Guest): void {
   t.interact(0, station("tap"));
   run(t, 2);
-  t.interact(0, station("tap"));
   t.interact(0, at(guest));
 }
 
@@ -57,9 +56,8 @@ describe("cups and dishes", () => {
     const { cup, dish } = t.cleanWare;
     t.interact(0, station("tap"));
     expect(t.cleanWare.cup).toBe(cup - 1);
-    run(t, 2);
-    t.interact(0, station("tap"));
     t.interact(0, station("bin"));
+    expect(t.cleanWare.cup).toBe(cup);
     t.interact(0, station("bread"));
     expect(t.cleanWare.dish).toBe(dish - 1);
   });
@@ -82,7 +80,7 @@ describe("cups and dishes", () => {
     expect(t.prompt(0, station("tap"))).toEqual({ label: "No clean cups. Wash some at the tub", actionable: false });
     expect(t.prompt(0, station("bread"))?.actionable).toBe(false);
     t.interact(0, station("tap"));
-    expect(t.pourLeft).toBeNull();
+    expect(t.carrying[0]).toBeNull();
   });
 
   it("break for good when you stumble with them", () => {

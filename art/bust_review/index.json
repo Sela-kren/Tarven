@@ -26,17 +26,17 @@
  },
  {
   "cup": "Q",
-  "value": 1,
+  "value": -1.5,
   "file": "bust_Q.obj"
  },
  {
   "cup": "U",
-  "value": 1.2857142857142858,
+  "value": -1.5,
   "file": "bust_U.obj"
  },
  {
   "cup": "Z",
-  "value": 1.6428571428571428,
+  "value": -1.5,
   "file": "bust_Z.obj"
  }
 ]

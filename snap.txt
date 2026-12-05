@@ -1,0 +1,63 @@
+36 channels
+foreArmL.rx    range 0.200  kink 6.5x  at 0.997
+foreArmR.rx    range 0.200  kink 6.4x  at 0.000
+shinL.rx       range 0.867  kink 5.8x  at 0.750
+shinR.rx       range 0.867  kink 5.8x  at 0.250
+hips.py        range 0.078  kink 5.6x  at 0.789
+hips.ry        range 0.260  kink 1.6x  at 0.229
+hips.rz        range 0.180  kink 1.6x  at 0.479
+hips.px        range 0.060  kink 1.6x  at 0.479
+torso.ry       range 0.459  kink 1.6x  at 0.237
+torso.rz       range 0.260  kink 1.6x  at 0.485
+head.ry        range 0.170  kink 1.6x  at 0.249
+head.rz        range 0.068  kink 1.6x  at 0.999
+thighL.rx      range 0.960  kink 1.6x  at 0.249
+thighL.rz      range 0.258  kink 1.6x  at 0.438
+thighR.rx      range 0.960  kink 1.6x  at 0.249
+thighR.rz      range 0.258  kink 1.6x  at 0.938
+upperArmL.rx   range 0.600  kink 1.6x  at 0.249
+upperArmL.rz   range 0.036  kink 1.6x  at 0.999
+upperArmR.rx   range 0.600  kink 1.6x  at 0.249
+upperArmR.rz   range 0.036  kink 1.6x  at 0.999
+CURVE
+0.000 101.28
+0.025 101.77
+0.050 102.05
+0.075 101.53
+0.100 101.01
+0.125 101.03
+0.150 99.86
+0.175 98.51
+0.200 97.52
+0.225 95.95
+0.250 95.05
+0.275 94.45
+0.300 94.61
+0.325 95.53
+0.350 96.66
+0.375 97.86
+0.400 99.00
+0.425 99.94
+0.450 100.56
+0.475 100.98
+0.500 101.28
+0.525 101.77
+0.550 102.05
+0.575 101.53
+0.600 101.01
+0.625 101.03
+0.650 99.87
+0.675 98.51
+0.700 97.52
+0.725 95.95
+0.750 95.05
+0.775 94.45
+0.800 94.61
+0.825 95.53
+0.850 96.66
+0.875 97.86
+0.900 99.00
+0.925 99.94
+0.950 100.56
+0.975 100.98
+1.000 101.28

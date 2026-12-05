@@ -9,7 +9,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Soundscape } from "./game/audio";
-import { addBakery, addBedroom, addBin, addFrontDoorway, addWashTub } from "./game/furnishings";
+import { addBakery, addBedroom, addBin, addWashTub } from "./game/furnishings";
 import { Game, WHOLE_PIECES } from "./game/game";
 import { claimFurniture } from "./game/houseview";
 import { Input } from "./game/input";
@@ -33,6 +33,7 @@ import { writeThumb } from "./game/save";
 import { snapshotCanvas } from "./game/thumbs";
 import { addStoryProps, STORY_PIECES } from "./game/storyprops";
 import { addStairHall, addUpstairs } from "./game/upstairs";
+import { openFrontDoorway } from "./game/threshold";
 import { setupWorld } from "./game/world";
 
 // 3/4 view: looking 45 degrees down, so both tops and fronts of things show.
@@ -152,7 +153,8 @@ async function start(): Promise<void> {
   addBin(worldFile.scene);
   addWashTub(worldFile.scene);
   addBakery(worldFile.scene);
-  addFrontDoorway(worldFile.scene);
+  // The front door opens onto the street, which stands right outside (threshold.ts).
+  openFrontDoorway(worldFile.scene);
   // What the story has put in the tavern: Wren's red lantern, and her book stand with the red book's pieces.
   addStoryProps(worldFile.scene);
   // The ceiling and full-height front walls for the third- and first-person cameras, built while the walls still have
@@ -162,7 +164,9 @@ async function start(): Promise<void> {
   const world = setupWorld(worldFile.scene, [...WHOLE_PIECES, ...STORY_PIECES, ...claimed.whole]);
   scene.add(worldFile.scene);
   scene.add(closeShell);
-  lighting.addSkyGlow(worldFile.scene, ["T_window"]);
+  // Glass lit by the sky behind it: the old painted window, and the sheer curtains and frosted glass over the windows
+  // that don't look onto the street (her bedroom's and bathroom's, upstairs).
+  lighting.addSkyGlow(worldFile.scene, ["T_window", "TP_sheer", "TP_frosted"]);
 
   loading.show("game", 0);
   await nextPaint();
@@ -211,6 +215,7 @@ async function start(): Promise<void> {
 
   // Top-down, third person or first person, stepped through with < and > (viewmode.ts).
   const viewMode = new ViewMode(camera, game, renderer.domElement, input);
+  game.viewMode = viewMode;
 
   // Development only: the Blender bridge's camera and screenshots (devview.ts).
   const devView = import.meta.env.DEV ? new DevView(camera, game, renderer.domElement) : null;
@@ -258,7 +263,8 @@ async function start(): Promise<void> {
     viewMode.steer(dt);
     game.update(dt);
     world.update(elapsed);
-    lighting.setSky(game.outdoors);
+    // The sky behind everything while the street can be seen (out, or through the open front door), eased in and out.
+    lighting.setSky(game.streetShown, dt);
     lighting.apply(clock);
 
     updateCameraTarget();
@@ -288,12 +294,17 @@ async function start(): Promise<void> {
     }
 
     game.renderSpeech();
-    // The town is drawn as pixel art in its own palette (palettes.ts TOWN_LOOK); the tavern keeps the usual look.
+    // What's in her hands, moved by the work she's holding E for, and held up in view in first person (handview.ts).
+    game.placeHands();
+    // The town is drawn as pixel art in its own palette (palettes.ts TOWN_LOOK); the tavern keeps the usual look. Off
+    // by default (none is set); a palette can only switch, not ease, so it changes as she steps through the door.
     pipeline.setPalette(game.outdoors ? town.palette : null);
     pipeline.setLines(game.outdoors ? town.lines : null);
     viewMode.beforeRender();
     pipeline.render(scene, camera);
     viewMode.afterRender();
+    // Her phone's camera, into the phone's screen on top of the frame (phone.ts, phonecam.ts).
+    game.phone.render();
     // A save just made gets its picture from this frame, read before the browser shows it (thumbs.ts).
     const pictures = game.takeThumbRequests();
     if (pictures.length > 0) {

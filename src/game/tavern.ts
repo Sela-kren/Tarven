@@ -347,12 +347,12 @@ const FEED_SPONSOR_STAFF: Readonly<Record<Feed.SponsorId, string | null>> = { br
 /** A live stream: how many chat requests, and how long it runs (seconds). */
 const FEED_STREAM_REQUESTS = 5;
 const FEED_STREAM_SECONDS = 32;
-/** The chat's dares, by boldness: placeholders until the stream overlay and its lines are written. */
+/** The chat's dares, by boldness (her phone's Live app, or Settings › Feed). Every one hers to take or turn down. */
 const FEED_DARES: Readonly<Record<Feed.Boldness, readonly string[]>> = {
-  0: ["Pour one on camera!", "Show us the stew!", "Say hi to my mum!"],
-  1: ["Twirl for us!", "Blow the chat a kiss!", "Show us tonight's dress!"],
-  2: ["Lean over the bar for us...", "Lose the apron?", "Show a bit more leg!"],
-  3: ["Top off for a hundred tips!", "Nothing but the apron, go on!", "Turn around and bend over?"],
+  0: ["Pour one on camera!", "Show us the stew!", "Say hi to my mum!", "Rate the guy at the end of the bar out of ten!", "Wave at the knight, he's shy!", "Do the voice of the Baron!"],
+  1: ["Twirl for us!", "Blow the chat a kiss!", "Show us tonight's dress!", "Sit on the bar like you own it!", "Wink at the crystal, I dare you!", "Fix your hair like you're on a date with chat!"],
+  2: ["Lean over the bar for us...", "Lose the apron?", "Show a bit more leg!", "Bend over for the bottom shelf, slowly!", "Undo one button. Just one. For science.", "Sit on a guest's lap for one whole song!"],
+  3: ["Top off for a hundred tips!", "Nothing but the apron, go on!", "Turn around and bend over?", "Flash the crystal, the quarry lads are begging!", "Skirt up, back to the camera!", "Spank yourself on camera, chat counts!"],
 };
 /** Who she fights when a patrol choice comes to blows. */
 const PATROL_FOES: Readonly<Record<string, GuestKind>> = { thief: "fugitive", fight: "farmer", soldier: "soldier", escort: "bandit", cart: "smuggler" };
@@ -503,6 +503,7 @@ import {
 import { GUEST_KIND_LIST, ROLES, ROLES_OF, roleLabel, rollStats, statsOf, type GuestRole, type RoleStats } from "./guestroles";
 import { ALLOW_WILL, DARE_BOLDNESS, DRINK_WILL, GRAB_BOLDNESS, LEAN_WILL, maxWillpower, NAP_RESTORE, refuseCost, STEADY_WILL, temptTier } from "./willpower";
 import { applyFields, captureFields, fillFrom, readFields } from "./moment";
+import { holdSeconds, type Hold, type HoldWork } from "./holdwork";
 import {
   BRAWL_HERE_LOG,
   crowdOf,
@@ -641,8 +642,7 @@ export const UPGRADE_COST = 20;
 
 const START_TRUST = 3;
 const TAP_SIZE = 8;
-const POUR_TIME = 1.5;
-const QUICK_POUR_TIME = 0.8;
+// How long a pour takes, and how much slower drunk, live in holdwork.ts now that pouring is held at the tap.
 const STEW_TIME = 8;
 /** How long ready stew keeps before it burns. Long enough for one person to serve a pot's worth. */
 const BURN_TIME = 40;
@@ -900,8 +900,6 @@ const DRINKS_PER_TABLE = 4;
 const TOO_DRUNK = SLOPPY_DRUNK;
 /** What each guest at a table pays towards a jug of ale. */
 const JUG_PAY = 3;
-/** How much slower ale pours when you're drunk: half as slow again at the worst. */
-const DRUNK_FUMBLE = 0.5;
 /** How often a guest you served well offers you a drink as their tip, and gets talking. */
 const TIP_CHAT_CHANCE = 0.35;
 /** Of those, how many pay you a compliment; the rest ask a favor. */
@@ -1427,6 +1425,12 @@ const copyMess = (mess: Mess): Mess => ({
   ...(mess.wares ? { wares: [...mess.wares] } : {}),
 });
 
+/**
+ * The sorts of conversation (Tavern.talkKind): at a party's table, a guest over a tipped drink, a guest reaching for
+ * her, one with hold of her, one asking for a look, and one asking after the lantern.
+ */
+export type TalkKind = "party" | "tip" | "touch" | "grab" | "show" | "lantern";
+
 /** One option in a conversation at a table. */
 export interface TalkChoice {
   label: string;
@@ -1594,6 +1598,8 @@ export interface TavernSave {
     streamed: boolean;
     inbox: Feed.Dm[];
     inboxDay: number;
+    /** Clips of her scenes she's posted (feedFilmed). Older saves have none. */
+    filmed?: number;
   };
   /** The Knight path (knight.ts): her place in the garrison, flags, the week of her last tourney, today's work and patrol. Older saves have none. */
   knight?: { state: Knight.KnightState; flags: string[]; tourneyWeek: number; done: string[]; patrol: string | null };
@@ -1741,11 +1747,18 @@ export interface TickContext {
 export interface Prompt {
   label: string;
   actionable: boolean;
+  /** A job done by holding E rather than a press (holdwork.ts): pouring, ladling, scrubbing. Left out for a press. */
+  hold?: Hold;
 }
 
 interface Action {
   label: string;
   run?: () => void;
+  /**
+   * Held, not pressed (holdwork.ts): the game keeps the time while E is down and calls `interact` once it's full.
+   * `interact` itself still does the job at once, which is what the tests and anything else driving the rules use.
+   */
+  hold?: Hold;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -1754,6 +1767,12 @@ const MESS_LABELS: Record<Exclude<MessKind, "dishes">, string> = {
   spill: "Mop up the spilt ale",
   dust: "Sweep up the dust",
   cobweb: "Brush down the cobweb",
+};
+/** How each mess on the floor or the walls is cleaned, held (holdwork.ts). */
+const MESS_WORK: Record<Exclude<MessKind, "dishes">, HoldWork> = {
+  spill: "mop",
+  dust: "sweep",
+  cobweb: "brush",
 };
 const MESS_DONE: Record<Exclude<MessKind, "dishes">, string> = {
   spill: "Floor mopped.",
@@ -1909,8 +1928,8 @@ export class Tavern {
   readonly tub: Ware[] = [];
 
   tapLeft = TAP_SIZE;
+  /** Ale poured and put back on the bar, ready to take again. (Pouring itself fills the mug in her hands.) */
   aleReady = 0;
-  pourLeft: number | null = null;
   potState: PotState = "empty";
   potTimer = 0;
   potBowls = 0;
@@ -2404,7 +2423,7 @@ export class Tavern {
   }
 
   // ---------- Feed Star (feedstar.ts, FEED_STAR.md) ----------
-  // Placeholder menus (menus.ts showFeed) until the phone screen, the photo poses and the stream's crystal are drawn.
+  // Played on her phone (phone.ts: the camera, the roll, the feed, DMs, going live) and from Settings › Feed (menus.ts).
 
   /** Her feed records: followers, likes, bold posts, virals and streams (what the Watched awakening reads). */
   feed: Feed.FeedRecords = { ...Feed.EMPTY_RECORDS };
@@ -2421,8 +2440,13 @@ export class Tavern {
   feedInboxDay = -1;
   feedTrendWeek = -1;
   feedStreamedToday = false;
-  /** A live stream going on: its chat requests and her answers so far (true take, false decline, null let it pass). */
-  feedStream: { requests: Feed.StreamRequest[]; answers: (boolean | null)[] } | null = null;
+  /**
+   * A live stream going on: its chat requests, her answers so far (true take, false decline, null let it pass), and
+   * when she gave each (seconds into the stream, from her phone's Live app, which plays it in real time), if known.
+   */
+  feedStream: { requests: Feed.StreamRequest[]; answers: (boolean | null)[]; times: (number | null)[] } | null = null;
+  /** Clips of her own scenes she's filmed on her phone and put on the feed (phone.ts, the record button). */
+  feedFilmed = 0;
   /** She stopped to check her phone tonight (Refresh, Refresh): guests wait a little less. */
   private phoneTonight = false;
 
@@ -2478,8 +2502,30 @@ export class Tavern {
     tapOffsetMs: number,
   ): { shot: Feed.ShootResult; post: Feed.PostResult; risks: Feed.RiskResult } | null {
     if (!this.canFeedPost || !Feed.postAllowed(kind, this.arcStage, this.watchedStage)) return null;
+    return this.publishShot(kind, Feed.photoShoot({ post: kind, ...shoot }, tapOffsetMs));
+  }
+
+  /**
+   * A photo from her phone's camera roll, posted (phone.ts): the shot was scored live (Feed.framedShoot: how she
+   * framed it, the prop in frame, the angle), so it skips the tap. The same gates as any post (by day, once, the
+   * relay's fee, her arc and Watched stage), and one more: a shot bolder than any post she's ready for stays in her
+   * roll. `filmed` names what she filmed, for a clip of a scene (her phone's record button): it counts in
+   * `feedFilmed`. Null if she can't post it.
+   */
+  feedPostPhoto(kind: Feed.PostKind, shot: Feed.ShootResult, filmed: string | null = null): { shot: Feed.ShootResult; post: Feed.PostResult; risks: Feed.RiskResult } | null {
+    if (!this.canFeedPost || !Feed.postAllowed(kind, this.arcStage, this.watchedStage)) return null;
+    if (shot.tier > this.feedMaxTier) return null;
+    const out = this.publishShot(kind, shot);
+    if (filmed) {
+      this.feedFilmed++;
+      this.say(`You put the clip up (${filmed}). Everyone you know will have seen it by supper.`);
+    }
+    return out;
+  }
+
+  /** A post goes up: the likes, followers and everything that follows them (feedPost, feedPostPhoto). */
+  private publishShot(kind: Feed.PostKind, shot: Feed.ShootResult): { shot: Feed.ShootResult; post: Feed.PostResult; risks: Feed.RiskResult } {
     const effects = this.watchedEffects;
-    const shot = Feed.photoShoot({ post: kind, ...shoot }, tapOffsetMs);
     const post = Feed.scorePost({ kind, quality: shot.quality, followers: this.feed.followers, effects }, () => this.random());
     // Her Watched passives, and the hype her DMs built, add to the likes.
     const boost = 1 + this.effects.feedLikes + this.feedHype;
@@ -2615,9 +2661,17 @@ export class Tavern {
     }
   }
 
-  /** Going live on the scrying crystal (§6c): by day, once a day. Five chat requests, one at a time. */
+  /**
+   * Going live on the scrying crystal (§6c): once a day, by day or (from her phone, 2026-12-04) while the bar's open,
+   * the stream running on while she works. Five chat requests, one at a time.
+   */
   get canStream(): boolean {
-    return this.phase === "day" && !this.feedStreamedToday && this.feedStream === null;
+    return (this.phase === "day" || this.phase === "service") && !this.feedStreamedToday && this.feedStream === null;
+  }
+
+  /** Too drunk to say yes to anything (the consent rule, drink 8): she can't choose to go on camera either. */
+  get tooDrunkToChoose(): boolean {
+    return this.drunk >= SLOPPY_DRUNK;
   }
 
   feedGoLive(): boolean {
@@ -2628,7 +2682,7 @@ export class Tavern {
       requests.push({ id: `r${i}`, at: 2 + i * 6, ttl: 5, tier, tip: 1 + Math.floor(this.random() * 4), text: oneOf(FEED_DARES[tier], this.random()) });
     }
     this.feedStreamedToday = true;
-    this.feedStream = { requests, answers: [] };
+    this.feedStream = { requests, answers: [], times: [] };
     this.say("You prop the crystal on the bar and go live. The chat fills up.");
     return true;
   }
@@ -2641,17 +2695,21 @@ export class Tavern {
 
   /**
    * Her answer to the request on screen: take it (only if it's not bolder than she's ready for: then it counts as a
-   * decline), decline it, or let it pass. After the last, the stream ends and its result is applied and returned.
+   * decline), decline it, or let it pass. `at` is when she answered, seconds into the stream (the phone plays it in
+   * real time); without one (the Settings menu) she's taken to answer two seconds after it came in. After the last,
+   * the stream ends and its result is applied and returned.
    */
-  feedStreamAnswer(answer: boolean | null): Feed.StreamResult | null {
+  feedStreamAnswer(answer: boolean | null, at?: number): Feed.StreamResult | null {
     const s = this.feedStream;
-    if (!s || !this.feedStreamRequest) return null;
+    const req = this.feedStreamRequest;
+    if (!s || !req) return null;
     s.answers.push(answer);
+    s.times.push(at === undefined ? null : clamp(at, req.at, req.at + req.ttl));
     if (s.answers.length < s.requests.length) return null;
     const responses: Feed.StreamResponse[] = [];
-    s.requests.forEach((req, i) => {
+    s.requests.forEach((r, i) => {
       const a = s.answers[i];
-      if (a !== null) responses.push({ id: req.id, at: req.at + 2, accept: a });
+      if (a !== null) responses.push({ id: r.id, at: s.times[i] ?? r.at + 2, accept: a });
     });
     const max = this.feedMaxTier;
     const result = Feed.liveStream(s.requests, responses, FEED_STREAM_SECONDS, max);
@@ -5073,12 +5131,27 @@ export class Tavern {
     return this.random() < ASKS_FOR_BOTTLE + this.effects.bottleAsk ? favourite : planned;
   }
 
-  private startPour(): void {
-    // The tap never runs dry: pouring only takes a clean cup.
+  /**
+   * How long a held job takes her now (holdwork.ts): drunk hands fumble it, and the Better tap pours faster.
+   * `pieces` is how many cups and dishes are being washed.
+   */
+  private holdFor(work: HoldWork, item?: Item, pieces?: number): Hold {
+    const seconds = holdSeconds(work, { drunk: this.drunk, quickTap: this.upgrades.has("quicktap"), pieces });
+    return item ? { work, seconds, item } : { work, seconds };
+  }
+
+  /**
+   * A mug filled at the tap, held under it as it fills (holdwork.ts), and in her hands once it's full: on the tray
+   * with the others if she's carrying ale already. The tap never runs dry: pouring only takes a clean cup.
+   */
+  private pourAle(sibling: number): void {
     this.cleanWare.cup--;
-    this.cue("pour");
-    // Drunk hands fumble the tap.
-    this.pourLeft = (this.upgrades.has("quicktap") ? QUICK_POUR_TIME : POUR_TIME) * (1 + DRUNK_FUMBLE * this.drunk);
+    if (this.carrying[sibling] === "ale") this.carryCount[sibling]++;
+    else {
+      this.carrying[sibling] = "ale";
+      this.carryCount[sibling] = 1;
+    }
+    this.cue("aleReady");
   }
 
   /**
@@ -5101,12 +5174,13 @@ export class Tavern {
     }
     const pour = wanted[0];
     if (this.cleanWare.cup === 0) return { label: "No clean cups. Wash some at the tub" };
+    // Poured by holding E, like the tap but quicker (holdwork.ts); the pour sound plays as she starts.
     return {
       label: `Pour a cup of ${pour}`,
+      hold: this.holdFor("bottle", pour),
       run: () => {
         this.cleanWare.cup--;
         take(pour);
-        this.cue("pour");
       },
     };
   }
@@ -5116,16 +5190,6 @@ export class Tavern {
     // Stew Keeper: it cooks faster.
     this.potTimer = STEW_TIME * Math.max(0.2, 1 - this.effects.cookSpeed);
     this.cue("stewStart");
-  }
-
-  private updateTap(dt: number): void {
-    if (this.pourLeft === null) return;
-    this.pourLeft -= dt;
-    if (this.pourLeft <= 0) {
-      this.pourLeft = null;
-      this.aleReady++;
-      this.cue("aleReady");
-    }
   }
 
   private updatePot(dt: number): void {
@@ -5271,8 +5335,7 @@ export class Tavern {
       this.awardPassives();
     }
     if (this.phase === "day" || this.phase === "dusk") {
-      // Closed, but the tap and the pot still work, so you can get ready.
-      this.updateTap(dt);
+      // Closed, but the pot still cooks, so you can get ready.
       this.updatePot(dt);
       if (this.phase === "dusk" && context.night) {
         this.phase = "service";
@@ -5298,7 +5361,6 @@ export class Tavern {
     if (this.phase !== "service") return;
     this.clock += dt;
     this.spawnArrivals();
-    this.updateTap(dt);
     this.updatePot(dt);
     this.updateGuests(dt, context.listeningTo);
     this.updateTrouble(dt);
@@ -5741,6 +5803,27 @@ export class Tavern {
       this.showChat !== null ||
       this.lantern.chat !== null
     );
+  }
+
+  /**
+   * Which sort of conversation is open, in the same order talkLines picks it by, or null for none: so the game can
+   * choose between playing it out on the floor and the full talk screen (livetalk.ts talkIsLive).
+   */
+  get talkKind(): TalkKind | null {
+    if (this.touchChat) return "touch";
+    if (this.grabChat) return "grab";
+    if (this.showChat) return "show";
+    if (this.lantern.chat) return "lantern";
+    if (this.tipChat) return "tip";
+    return this.talkingTo === null ? null : "party";
+  }
+
+  /** Whether the open conversation has a strip dare waiting on her answer: at a party's table, or after a tipped drink. */
+  get talkDare(): boolean {
+    if (this.touchChat || this.grabChat || this.showChat || this.lantern.chat) return false;
+    const tip = this.tipChat;
+    if (tip) return tip.offered && !tip.answered && tip.replies.some((r) => r.strip);
+    return this.talkingTo !== null && this.stateOf(this.talkingTo).dare !== null;
   }
 
   /** Her lewdness: worked out from her passives and records, never raised directly. */
@@ -8328,15 +8411,18 @@ export class Tavern {
       this.cue("putDown");
     };
 
-    // Dirty dishes only go one place. Whatever's in the tub is washed in one go.
+    // Dirty dishes only go one place. Whatever's in the tub is washed in one go, scrubbed by holding E (holdwork.ts):
+    // a little longer the more there is.
     if (held === "dirty") {
       if (station !== "wash") return null;
       const all = [...this.tub, ...this.dirtyHeld[sibling]];
-      return { label: `Wash ${dirtyWords(all)}`, run: () => this.fillTub(sibling) };
+      return { label: `Wash ${dirtyWords(all)}`, hold: this.holdFor("wash", undefined, all.length), run: () => this.fillTub(sibling) };
     }
     if (station === "wash") {
       if (held) return null;
-      if (this.tub.length > 0) return { label: `Wash ${dirtyWords(this.tub)}`, run: () => this.washAll() };
+      if (this.tub.length > 0) {
+        return { label: `Wash ${dirtyWords(this.tub)}`, hold: this.holdFor("wash", undefined, this.tub.length), run: () => this.washAll() };
+      }
       // Behind the bar, out of sight: put a piece back on (barwork.ts).
       if (this.stripped > 0 && this.phase === "service" && this.playerBody === "Female") {
         const piece = stripLadder(this.playerBody, this.playerOutfit, this.playerLegwear, this.playerUnder)[this.stripped - 1]?.label ?? "clothes";
@@ -8358,7 +8444,7 @@ export class Tavern {
       };
     }
 
-    // With room on the tray, the tap fills it: put a poured cup on, or pour another.
+    // With room on the tray, the tap fills it: put a poured cup on, or hold E to pour another (holdwork.ts).
     // Once it's full, or there's nothing to pour, a cup goes back instead.
     if (station === "tap" && held === "ale") {
       if (count < TRAY_SIZE && this.aleReady > 0) {
@@ -8371,9 +8457,8 @@ export class Tavern {
           },
         };
       }
-      if (count < TRAY_SIZE && this.pourLeft !== null) return { label: "Pouring..." };
       if (count < TRAY_SIZE && this.tapLeft > 0 && this.cleanWare.cup > 0) {
-        return { label: "Pour another ale", run: () => this.startPour() };
+        return { label: "Pour another ale", hold: this.holdFor("pour", "ale"), run: () => this.pourAle(sibling) };
       }
       return {
         label: count > 1 ? "Put an ale back" : "Put ale back",
@@ -8409,10 +8494,10 @@ export class Tavern {
       }
       if (held) return null;
       if (this.aleReady > 0) return { label: "Take ale", run: () => { this.aleReady--; take("ale"); } };
-      if (this.pourLeft !== null) return { label: "Pouring..." };
       if (this.tapLeft === 0) return { label: "Tap is empty. Bring a cask from the barrels" };
       if (this.cleanWare.cup === 0) return { label: "No clean cups. Wash some at the tub" };
-      return { label: "Pour ale", run: () => this.startPour() };
+      // Held under the tap while it fills (holdwork.ts): slower drunk, quicker with the Better tap.
+      return { label: "Pour ale", hold: this.holdFor("pour", "ale"), run: () => this.pourAle(sibling) };
     }
 
     if (held) return null;
@@ -8436,8 +8521,10 @@ export class Tavern {
         return { label: "Scrape out the burnt pot", run: () => { this.potState = "empty"; this.cue("stewStart"); } };
       case "ready":
         if (this.cleanWare.dish === 0) return noDishes;
+        // A bowl ladled out by holding E (holdwork.ts).
         return {
           label: `Take stew (${this.potBowls} left)`,
+          hold: this.holdFor("ladle", "stew"),
           run: () => {
             this.cleanWare.dish--;
             take("stew");
@@ -8510,7 +8597,8 @@ export class Tavern {
       }
       if (held) return { label: "Put down what you're carrying to clean" };
       const { kind } = mess;
-      return { label: MESS_LABELS[kind], run: () => this.clean(mess.id, kind) };
+      // Scrubbed, swept or brushed down by holding E (holdwork.ts).
+      return { label: MESS_LABELS[kind], hold: this.holdFor(MESS_WORK[kind]), run: () => this.clean(mess.id, kind) };
     }
     const open = this.phase === "service";
     if (target.kind === "station") {
@@ -8838,7 +8926,10 @@ export class Tavern {
 
   prompt(sibling: number, target: Target): Prompt | null {
     const action = this.action(sibling, target);
-    return action && { label: action.label, actionable: Boolean(action.run) };
+    if (!action) return null;
+    const prompt: Prompt = { label: action.label, actionable: Boolean(action.run) };
+    if (action.hold && action.run) prompt.hold = action.hold;
+    return prompt;
   }
 
   interact(sibling: number, target: Target): void {
@@ -9526,7 +9617,7 @@ export class Tavern {
             },
           }
         : {}),
-      ...(this.records.feedPosts > 0 || this.feed.followers > 0 || this.feedDeals.length > 0 || this.feedBroken.length > 0 || this.feedTrendWeek >= 0 || this.feedStreamedToday || this.feedInboxDay >= 0
+      ...(this.records.feedPosts > 0 || this.feed.followers > 0 || this.feedFilmed > 0 || this.feedDeals.length > 0 || this.feedBroken.length > 0 || this.feedTrendWeek >= 0 || this.feedStreamedToday || this.feedInboxDay >= 0
         ? {
             feed: {
               records: { ...this.feed },
@@ -9540,6 +9631,7 @@ export class Tavern {
               streamed: this.feedStreamedToday,
               inbox: this.feedInbox.map((d) => ({ ...d })),
               inboxDay: this.feedInboxDay,
+              filmed: this.feedFilmed,
             },
           }
         : {}),
@@ -9757,6 +9849,7 @@ export class Tavern {
     this.feedStream = null;
     this.feedInbox = (Array.isArray(f?.inbox) ? f.inbox : []).filter((d) => d && typeof d.from === "string" && typeof d.text === "string" && d.kind in Feed.DM_SAMPLES).map((d) => ({ ...d }));
     this.feedInboxDay = Math.floor(n(f?.inboxDay, -1));
+    this.feedFilmed = Math.max(0, Math.floor(n(f?.filmed)));
     // The Knight path: a state with a rank she could hold, or none.
     const k = save.knight;
     const state = k?.state;
@@ -9830,7 +9923,6 @@ export class Tavern {
     this.carrying[0] = this.carrying[1] = null;
     this.carryCount[0] = this.carryCount[1] = 0;
     this.aleReady = 0;
-    this.pourLeft = null;
     this.potState = "empty";
     this.potBowls = 0;
     this.heardRumor = false;

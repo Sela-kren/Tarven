@@ -13,7 +13,7 @@
  * stands (`syncStoryProps`).
  */
 import { BoxGeometry, CylinderGeometry, Object3D, Vector3, type Material } from "three";
-import { box, flat, Piece, roomMaterials } from "./furnishings";
+import { box, flat, Piece, roomMaterials, roomMaterialsIfAny } from "./furnishings";
 import { buildDoorLamp, setDoorLampLit } from "./upstairspieces";
 import * as Act2 from "./act2";
 
@@ -65,13 +65,16 @@ export function addStoryProps(root: Object3D): void {
   lamp.visible = false;
   root.add(lamp);
 
-  // The book stand: a slanted reading desk on one post, always there (it blocks like furniture), empty to begin.
+  // The book stand: a slanted reading desk on one post, always there (it blocks like furniture), empty to begin. In
+  // the modern bedroom (2026-12-04) a black steel post and foot under a walnut desk, else all wood.
   const { x, z } = BOOK_STAND;
+  const pub = roomMaterialsIfAny(root);
+  const post = pub("TP_black") ?? m("T_wood");
   const stand = new Piece(NAMES.stand, true)
-    .add(box([x - 0.18, 0, z - 0.14], [x + 0.18, 0.04, z + 0.14]), m("T_wood"))
-    .add(box([x - 0.04, 0.04, z - 0.04], [x + 0.04, STAND_TOP - 0.04, z + 0.04], { swap: true }), m("T_wood"))
-    .add(slab(0.5, 0.03, 0.34, x, STAND_TOP, z), m("T_tabletop"))
-    .add(slab(0.5, 0.03, 0.03, x, STAND_TOP + 0.02, z + 0.16), m("T_wood"));
+    .add(box([x - 0.18, 0, z - 0.14], [x + 0.18, 0.04, z + 0.14]), post)
+    .add(box([x - 0.04, 0.04, z - 0.04], [x + 0.04, STAND_TOP - 0.04, z + 0.04], { swap: true }), post)
+    .add(slab(0.5, 0.03, 0.34, x, STAND_TOP, z), pub("TP_walnut") ?? m("T_tabletop"))
+    .add(slab(0.5, 0.03, 0.03, x, STAND_TOP + 0.02, z + 0.16), pub("TP_oak") ?? m("T_wood"));
   stand.into(root);
 
   const leather = flat("T_redbook", 0x8c1c1c);
@@ -113,12 +116,15 @@ export function addStoryProps(root: Object3D): void {
 /**
  * The same red lantern out on the high street, on her tavern's front wall beside the door (street.ts), so the town
  * sees it too. `m` is the room's materials (the street has none of its own); `doorX` and `frontZ` are the door's.
+ * `facing` turns it to hang on a front that faces another way than south (0); her tavern's faces north (Math.PI).
  */
-export function addStreetLantern(street: Object3D, m: (name: string) => Material, doorX: number, frontZ: number): void {
+export function addStreetLantern(street: Object3D, m: (name: string) => Material, doorX: number, frontZ: number, facing = 0): void {
   const lamp = buildDoorLamp(m);
   lamp.name = NAMES.lantern;
   lamp.traverse((object) => delete object.userData.light);
-  lamp.position.set(doorX - 1.7, 0.35, frontZ + 0.02);
+  // To the left of the door as you face it, just off the wall.
+  lamp.position.set(doorX - 1.7 * Math.cos(facing), 0.35, frontZ + 0.02 * Math.cos(facing));
+  lamp.rotation.y = facing;
   lamp.visible = false;
   street.add(lamp);
 }

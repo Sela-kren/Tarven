@@ -405,6 +405,28 @@ export class Soundscape {
     }
   }
 
+  /** Her phone's shutter: two quick clicks of noise, the second softer (phone.ts). */
+  playShutter(): void {
+    const { context, effectBus } = this;
+    if (!context || !effectBus) return;
+    const now = context.currentTime;
+    const length = Math.floor(context.sampleRate * 0.03);
+    const noise = context.createBuffer(1, length, context.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 2;
+    for (const [at, volume] of [[0, 0.35], [0.07, 0.22]]) {
+      const source = context.createBufferSource();
+      source.buffer = noise;
+      const gain = context.createGain();
+      gain.gain.value = volume;
+      const tone = context.createBiquadFilter();
+      tone.type = "bandpass";
+      tone.frequency.value = 2400;
+      source.connect(tone).connect(gain).connect(effectBus);
+      source.start(now + at);
+    }
+  }
+
   /** A wooden clack and a little jingle of the cords: the sign by the door spun round. */
   playSignTurn(): void {
     const { context, effectBus } = this;

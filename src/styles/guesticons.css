@@ -1,0 +1,278 @@
+/*
+ * Reading the room from her level (guesticons.ts): an icon over each guest who needs her, arrows at the edge of the
+ * screen to the ones out of sight, and the order list under the clock. The icons are the room's own pixel art in the
+ * speech bubbles' parchment and ink; amber and red as patience runs out, the same colours as the old patience bar.
+ */
+#guest-icons {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#guest-icons[hidden],
+#order-list[hidden],
+#order-list .more[hidden] {
+  display: none;
+}
+
+/* Urgency colours, shared by the icons, the arrows and the list. */
+.gicon,
+.garrow,
+#order-list .row {
+  --g-paper: #f0e4c4;
+  --g-ink: #1c140e;
+  --g-fill: #62d13c;
+  --g-arrow: #f0e4c4;
+}
+
+.gicon.amber,
+.garrow.amber,
+#order-list .row.amber {
+  --g-paper: #ffe9a3;
+  --g-ink: #6b4a10;
+  --g-fill: #e8b92c;
+  --g-arrow: #ffc23a;
+}
+
+.gicon.red,
+.garrow.red,
+#order-list .row.red {
+  --g-paper: #f6cdb8;
+  --g-ink: #8f1408;
+  --g-fill: #d9301f;
+  --g-arrow: #ff4a2a;
+}
+
+/* ---------- Over a guest's head ---------- */
+/* Placed by its transform (guesticons.ts): its bottom middle sits on the point over their head. */
+.gicon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform-origin: 50% 100%;
+  will-change: transform, opacity;
+}
+
+.gicon .glyph,
+.garrow .glyph {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  background: var(--g-paper);
+  border: 3px solid var(--g-ink);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.55);
+  color: var(--g-ink);
+}
+
+.gicon .glyph {
+  width: 34px;
+  height: 34px;
+}
+
+.gicon .glyph svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+/* A thin patience bar under the icon, as the old one in the room. */
+.gicon .bar {
+  width: 34px;
+  height: 6px;
+  box-sizing: border-box;
+  background: #140c08;
+  border: 1px solid #000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+.gicon.nobar .bar {
+  display: none;
+}
+
+.gicon .bar .fill,
+#order-list .bar .fill {
+  display: block;
+  height: 100%;
+  background: var(--g-fill);
+}
+
+/* Nearly out of patience, or coming for her: the icon throbs, in hard steps like the rest of the pixel UI. */
+.gicon.pulse .glyph,
+.garrow.pulse .glyph,
+#order-list .row.pulse .glyph {
+  animation: gicon-pulse 0.6s steps(2, jump-none) infinite;
+}
+
+@keyframes gicon-pulse {
+  50% {
+    transform: scale(1.18);
+    background: #ff9a7a;
+    box-shadow:
+      0 0 0 2px #ff3a1a,
+      3px 3px 0 rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* ---------- Arrows at the edge, to guests out of sight ---------- */
+.garrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  color: var(--g-arrow);
+}
+
+/* What they want, in a small bubble on the edge, with the arrow turning round it to point their way. */
+.garrow .glyph {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  border-width: 2px;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+}
+
+.garrow .glyph svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.garrow .pointer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 56px;
+  height: 18px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.garrow .pointer svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  filter: drop-shadow(1px 0 0 #000) drop-shadow(-1px 0 0 #000) drop-shadow(0 1px 0 #000) drop-shadow(0 -1px 0 #000);
+}
+
+/* ---------- The order list, top right under the clock (hud.css #clock) ---------- */
+#order-list {
+  position: fixed;
+  top: 100px;
+  right: 16px;
+  width: 200px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px 8px;
+  background: rgba(27, 18, 11, 0.82);
+  border: 2px solid var(--wood-edge);
+  box-shadow: 3px 3px 0 #000;
+  font: 12px/1.15 var(--font);
+  color: var(--text);
+  text-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+#order-list .title {
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+#order-list .row {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  grid-template-rows: auto 4px;
+  column-gap: 6px;
+  row-gap: 2px;
+  align-items: center;
+}
+
+#order-list .glyph {
+  grid-row: 1 / span 2;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  background: var(--g-paper);
+  border: 2px solid var(--g-ink);
+}
+
+#order-list .glyph svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+#order-list .who {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+#order-list .who b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-bright);
+  font-weight: normal;
+}
+
+#order-list .who i {
+  flex: none;
+  font-style: normal;
+  color: var(--text-muted);
+}
+
+#order-list .row.red .who b {
+  color: #ff8a6a;
+}
+
+#order-list .bar {
+  display: block;
+  height: 4px;
+  background: #140c08;
+  border: 1px solid #000;
+}
+
+#order-list .more {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+/* On character select and at her closet the list makes way, like the rest of the HUD. */
+body.staging #order-list,
+body.dressing #order-list,
+body.staging #guest-icons {
+  display: none;
+}
+
+/* Phones: no room in the corner (the stats run across the top); the icons and arrows still show. */
+@media (max-width: 720px) {
+  #order-list {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gicon.pulse .glyph,
+  .garrow.pulse .glyph,
+  #order-list .row.pulse .glyph {
+    animation: none;
+  }
+}

@@ -14,27 +14,60 @@ bends it by (penis.ts): u how far along the shaft a corner is, as a share of its
 less than 0 behind the root), v for the sack how far down it a corner hangs (0 at its top, 1 at its bottom), and for
 the shaft 0. The vertex group "Seam" holds the corners on its open edge, where it meets his skin.
 
+(2026-12-05) Three things the game needed from it:
+- The glans' material (T_glans) starts where its texture does: at the corona's line in the reference's own painting
+  (RIM_UV, traced off it), not at a plane across the shaft, which cut through the rings slanting along the corona and
+  left a zig-zag of the shaft's skin wearing the glans' colour (the game flushes and dyes the glans alone).
+- The collar of the reference's pubic skin left round the root is cut round (ROOT_ROUND), not square (a flat top
+  with a corner at each side, which stood proud of his skin once the soft shaft dropped away from it), and its corners
+  ride in "Rig" u below 0 (COLLAR), so the game leaves them on his skin and only the shaft bends.
+- A foreskin (FORESKIN): the reference is circumcised. A sleeve of skin, its outer layer running on from the shaft
+  over the glans to a lip and its inner layer folding back from the lip to the sulcus, built collapsed inside the shaft
+  just behind the glans, out of sight. Its corners carry "Rig" v = 2 + f, f its share along the sleeve (0 the outer
+  layer's back end, 0.5 the lip, 1 where the inner layer meets the sulcus), and are in the vertex group "Foreskin";
+  the game (genitals.ts) draws it over the glans or back behind the corona by type and arousal, and leaves it hidden
+  for a cut one. A game that doesn't know v (u alone) shapes them as corners inside the shaft: still hidden.
+
 Run: D:/blender/blender.exe -b --factory-startup --disable-autoexec <RiggedMale.blend> --python ref_genitals.py
      -- <out.blend> <his height in metres>
 """
+import math
 import sys
 
 import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.interpolate import poly_3d_calc
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
 HEIGHT = float(argv[1]) if len(argv) > 1 else 1.87
 # How far behind the root (metres, at his size) the sack ends and the perineum strip starts.
 BACK = -0.05
-# Behind this far in front of the root, what stands above FLAP_Z, or out to the side past WING_X above WING_Z, is
-# the reference's own pubic skin round the root.
+# Behind this far in front of the root, the reference's own pubic skin round the root: what stands further than
+# ROOT_ROUND from the shaft's middle line (at height AXIS_Z) above ROOT_FROM, or out to the side past WING_X above
+# WING_Z (down the sides of the sack's neck).
 ROOT_SKIN = 0.012
-FLAP_Z = 0.024
+AXIS_Z = -0.003
+ROOT_ROUND = 0.0285
+ROOT_FROM = -0.012
 WING_X = 0.03
 WING_Z = -0.022
+# The collar left round the root: corners nearer the root than "near" (along it) and further than "radius" from its
+# middle line take "Rig" u less by "steep" times how much further (as a share of its length), so they lie behind it.
+COLLAR = {"near": 0.016, "radius": 0.0245, "steep": 4.0}
+# The corona's line in the reference's texture (2048 px, x right and y down from its top left), traced off it: the
+# glans is inside it and below its ends (the underside, out to the edge of its UV island).
+RIM_PX = [(790, 1886), (797, 1826), (802, 1766), (827, 1696), (857, 1646), (897, 1596), (952, 1566), (1022, 1553),
+          (1092, 1566), (1142, 1596), (1182, 1646), (1217, 1706), (1242, 1766), (1249, 1826), (1257, 1886)]
+# The foreskin's sleeve: spokes round it, rings along its outer layer and its inner one (besides the lip); built
+# collapsed at COLLAPSED["radius"] of the shaft's radius, from "back" to "front" metres behind the glans' start. Its
+# texture, in glans lengths behind the corona's line: the outer layer the shaft's skin from "uv_outer" up to "uv_lip"
+# (behind the pale band round the sulcus), the inner layer that pale band, from "uv_lip" to "uv_inner".
+FORESKIN = {"spokes": 48, "outer": 14, "inner": 10, "uv_outer": 0.6, "uv_lip": 0.22, "uv_inner": 0.02}
+COLLAPSED = {"radius": 0.55, "back": 0.024, "front": 0.008}
 
 body = bpy.data.objects["Body"]
 rig = bpy.data.objects["Male_Rig"]
@@ -72,7 +105,12 @@ bm.transform(to_ours)
 # Not the strip of perineum running back from behind the sack towards the anus, nor the flap of pubic skin above the
 # root or the wings at either side of it: his own skin has those.
 def skin_bit(c):
-    return c.y < BACK or (c.y < ROOT_SKIN and (c.z > FLAP_Z or (abs(c.x) > WING_X and c.z > WING_Z)))
+    if c.y < BACK:
+        return True
+    if c.y >= ROOT_SKIN:
+        return False
+    round_out = c.z > ROOT_FROM and math.hypot(c.x, c.z - AXIS_Z) > ROOT_ROUND
+    return round_out or (abs(c.x) > WING_X and c.z > WING_Z)
 
 
 drop = [f for f in bm.faces if skin_bit(f.calc_center_median())]
@@ -162,50 +200,185 @@ for poly in new.polygons:
 # Along the shaft: +y from the root.
 d = P[:, 1]
 length = float(d[shaft_v].max())
-# The glans: past the sulcus, the narrowest the shaft gets just behind the crown (the widest it gets near the tip),
-# each slice's radius measured round its own middle.
-edges_y = np.linspace(0.5 * length, 0.98 * length, 49)
-mids = (edges_y[:-1] + edges_y[1:]) / 2
-prof = np.full(len(mids), np.nan)
-for j, (a, b) in enumerate(zip(edges_y[:-1], edges_y[1:])):
-    sel = shaft_v & (d >= a) & (d < b)
-    if sel.sum() > 8:
-        c = P[sel][:, [0, 2]].mean(0)
-        prof[j] = np.linalg.norm(P[sel][:, [0, 2]] - c, axis=1).mean()
-crown = int(np.nanargmax(np.where(mids > 0.75 * length, prof, np.nan)))
-sulcus = float(mids[int(np.nanargmin(np.where(mids > 0.6 * length, prof, np.nan)[:crown + 1]))])
-print("radius profile (share, mm):", " ".join(f"{m / length:.2f}:{x * 1000:.1f}" for m, x in zip(mids, prof)))
+
+
+def inside(poly, u, v):
+    """Whether (u, v) is inside a closed polygon of (u, v) points (even-odd rule)."""
+    hit = False
+    for (u0, v0), (u1, v1) in zip(poly, poly[1:] + poly[:1]):
+        if (v0 > v) != (v1 > v) and u < u0 + (v - v0) * (u1 - u0) / (v1 - v0):
+            hit = not hit
+    return hit
+
+
+# The glans: the shaft's faces whose texture is the glans' (inside the corona's line, RIM_PX), out on its far part.
+rim = [(x / 2047.0, 1.0 - y / 2047.0) for x, y in RIM_PX]
+rim = rim + [(rim[-1][0], -0.5), (rim[0][0], -0.5)]
+uvd = new.uv_layers["UVMap"].data
+glans_f = np.zeros(len(new.polygons), bool)
 for poly in new.polygons:
-    if poly.material_index == 0 and d[list(poly.vertices)].mean() > sulcus:
+    if poly.material_index != 0 or d[list(poly.vertices)].mean() < 0.6 * length:
+        continue
+    u = sum(uvd[li].uv[0] for li in poly.loop_indices) / poly.loop_total
+    v = sum(uvd[li].uv[1] for li in poly.loop_indices) / poly.loop_total
+    glans_f[poly.index] = inside(rim, u, v)
+# Tidied: a face of one standing alone among the other's (three of its four neighbours or more) goes over to them.
+edge_faces = {}
+for poly in new.polygons:
+    if poly.material_index == 2:
+        continue
+    for ek in poly.edge_keys:
+        edge_faces.setdefault(ek, []).append(poly.index)
+for _ in range(3):
+    flip = []
+    for poly in new.polygons:
+        if poly.material_index == 2:
+            continue
+        near = [f for ek in poly.edge_keys for f in edge_faces[ek] if f != poly.index]
+        other = sum(1 for f in near if glans_f[f] != glans_f[poly.index])
+        if near and other >= max(3, len(near) - 1):
+            flip.append(poly.index)
+    for f in flip:
+        glans_f[f] = not glans_f[f]
+for poly in new.polygons:
+    if glans_f[poly.index]:
         poly.material_index = 1
-print(f"shaft {length * 100:.1f} cm, sulcus at {sulcus / length:.2f} of it")
+glans_v = np.zeros(len(P), bool)
+for poly in new.polygons:
+    if poly.material_index == 1:
+        glans_v[list(poly.vertices)] = True
+sulcus = float(d[glans_v].min())
+print(f"shaft {length * 100:.1f} cm, glans from {sulcus / length:.3f} of it (its texture's corona, over his top), "
+      f"{int(glans_f.sum())} glans faces")
+
+# The shaft's middle line and radius near the root and behind the glans, for the collar and the sleeve.
+def ring_at(y0, y1):
+    sel = shaft_v & ~glans_v & (d >= y0) & (d < y1)
+    c = P[sel][:, [0, 2]].mean(0)
+    return c, float(np.linalg.norm(P[sel][:, [0, 2]] - c, axis=1).mean())
+
 
 top = P[sack_v, 2].max()
 bot = P[sack_v, 2].min()
 rig_uv = new.uv_layers.new(name="Rig")
+collar = 0
 for poly in new.polygons:
     for li in poly.loop_indices:
         vi = new.loops[li].vertex_index
         if poly.material_index == 2:
             rig_uv.data[li].uv = (0.0, float((top - P[vi, 2]) / (top - bot)))
         else:
-            rig_uv.data[li].uv = (float(d[vi] / length), 0.0)
+            u = d[vi] / length
+            # The collar of pubic skin round the root: behind it.
+            off = math.hypot(P[vi, 0], P[vi, 2] - AXIS_Z) - COLLAR["radius"]
+            if d[vi] < COLLAR["near"] and off > 0:
+                u -= COLLAR["steep"] * off / length
+                collar += 1
+            rig_uv.data[li].uv = (float(u), 0.0)
+print(f"collar: {collar} corner loops behind the root")
 
-# The open edge, where it meets his skin.
+# The open edge, where it meets his skin (before the sleeve, whose open ends are its own).
 bm = bmesh.new()
 bm.from_mesh(new)
 seam = [v.index for v in bm.verts if v.is_boundary]
 bm.free()
+
+# The foreskin's sleeve, collapsed inside the shaft behind the glans.
+cfg = FORESKIN
+NS, NO, NI = cfg["spokes"], cfg["outer"], cfg["inner"]
+fs = [0.5 * i / NO for i in range(NO)] + [0.5] + [0.5 + 0.5 * j / NI for j in range(1, NI + 1)]
+glans_len = length - sulcus
+mid, radius = ring_at(sulcus - 0.03, sulcus - 0.01)
+# Where the corona's line runs round it (its texture's), by spoke: the sleeve's texture is taken from behind it.
+rim_y = np.full(NS, sulcus)
+ang_v = np.arctan2(P[:, 2] - mid[1], P[:, 0] - mid[0])
+for k in range(NS):
+    th = 2 * math.pi * k / NS
+    near_k = glans_v & (np.abs((ang_v - th + math.pi) % (2 * math.pi) - math.pi) < math.pi / NS * 1.5)
+    if near_k.any():
+        rim_y[k] = d[near_k].min()
+# The shaft's surface (T_penis faces) to read its texture off.
+shaft_polys = [p for p in new.polygons if p.material_index == 0]
+tree = BVHTree.FromPolygons([Vector(v.co) for v in new.vertices], [tuple(p.vertices) for p in shaft_polys])
+
+
+def skin_uv(th, y):
+    """The shaft's texture at angle `th` round it, `y` along it (on its surface, outside)."""
+    far = Vector((mid[0] + 2 * radius * math.cos(th), y, mid[1] + 2 * radius * math.sin(th)))
+    hit = tree.ray_cast(far, Vector((-math.cos(th), 0.0, -math.sin(th))), 4 * radius)
+    loc, _n, fi, _d = hit if hit[0] is not None else tree.find_nearest(far)
+    poly = shaft_polys[fi]
+    co = [new.vertices[v].co for v in poly.vertices]
+    w = poly_3d_calc(co, loc)
+    uv = Vector((0.0, 0.0))
+    for wk, li in zip(w, poly.loop_indices):
+        uv += wk * uvd[li].uv
+    return (uv.x, uv.y)
+
+
+def texture_y(k, f):
+    """Where along the shaft the sleeve's texture at spoke `k` and share `f` comes from."""
+    line = rim_y[k % NS]
+    if f <= 0.5:
+        return line - glans_len * (cfg["uv_outer"] + (cfg["uv_lip"] - cfg["uv_outer"]) * (f / 0.5))
+    return line - glans_len * (cfg["uv_lip"] + (cfg["uv_inner"] - cfg["uv_lip"]) * ((f - 0.5) / 0.5))
+
+
+bm = bmesh.new()
+bm.from_mesh(new)
+bm.verts.ensure_lookup_table()
+uv0 = bm.loops.layers.uv["UVMap"]
+urig = bm.loops.layers.uv["Rig"]
+first = len(bm.verts)
+grid = []
+for f in fs:
+    y = sulcus - COLLAPSED["back"] + (COLLAPSED["back"] - COLLAPSED["front"]) * f
+    r = radius * COLLAPSED["radius"]
+    row = []
+    for k in range(NS):
+        th = 2 * math.pi * k / NS
+        row.append(bm.verts.new((mid[0] + r * math.cos(th), y, mid[1] + r * math.sin(th))))
+    grid.append(row)
+# Each corner's texture, shared by the faces round it (so they shade smooth: no corner split but at the seams).
+corner_uv = [[skin_uv(2 * math.pi * k / NS, texture_y(k, f)) for k in range(NS)] for f in fs]
+made = 0
+for i in range(len(fs) - 1):
+    for k in range(NS):
+        quad = [grid[i][k], grid[i][(k + 1) % NS], grid[i + 1][(k + 1) % NS], grid[i + 1][k]]
+        face = bm.faces.new(quad)
+        face.material_index = 0
+        face.smooth = True
+        spots = [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)]
+        uvs = [corner_uv[ri][kk % NS] for ri, kk in spots]
+        # A face over the shaft's own UV seam: its corners read a little in towards its middle, so all on one side
+        # of it; if they still span it, the face takes its middle's.
+        if max(u for u, _ in uvs) - min(u for u, _ in uvs) > 0.08:
+            uvs = [skin_uv(2 * math.pi * (0.7 * kk + 0.3 * (k + 0.5)) / NS, texture_y(k, fs[ri])) for ri, kk in spots]
+        if max(u for u, _ in uvs) - min(u for u, _ in uvs) > 0.08:
+            uvs = [skin_uv(2 * math.pi * (k + 0.5) / NS, texture_y(k, (fs[i] + fs[i + 1]) / 2))] * 4
+        for loop, (ri, kk), uv in zip(face.loops, spots, uvs):
+            loop[uv0].uv = uv
+            loop[urig].uv = (loop.vert.co.y / length, 2.0 + fs[ri])
+        made += 1
+bm.to_mesh(new)
+bm.free()
+new.update()
+fore = list(range(first, len(new.vertices)))
+
 g = obj.vertex_groups.new(name="Seam")
 g.add(seam, 1.0, "REPLACE")
-# Only Seam: the reference's bone groups mean nothing on him.
+# Only Seam and Foreskin: the reference's bone groups mean nothing on him.
 for vg in list(obj.vertex_groups):
     if vg.name != "Seam":
         obj.vertex_groups.remove(vg)
+obj.vertex_groups.new(name="Foreskin").add(fore, 1.0, "REPLACE")
 for poly in new.polygons:
     poly.use_smooth = True
 obj["penis_length"] = length
 obj["sulcus"] = sulcus
+obj["foreskin"] = len(fore)
+print(f"foreskin: {len(fore)} corners, {made} faces, collapsed at {radius * COLLAPSED['radius'] * 1000:.1f} mm "
+      f"round the shaft {COLLAPSED['back'] * 100:.1f} to {COLLAPSED['front'] * 100:.1f} cm behind the glans")
 print(f"RefGenitals: {len(new.vertices)} corners, {len(new.polygons)} faces, seam {len(seam)}, "
       f"sack {int(sack_v.sum())} corners, bbox {np.round(P.min(0), 3)} {np.round(P.max(0), 3)}")
 

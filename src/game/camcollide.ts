@@ -5,7 +5,11 @@ import { Mesh, Object3D, Vector3 } from "three";
  * ceiling), not just the floor plan's wall rectangles. The room's triangles go into a grid on the floor plan once, so
  * a camera check only tests the few hundred near its path; three.js's own raycaster tests all ~76,000 of them per ray
  * (about 9 ms, measured 2026-11-23), far too slow for every frame. The grid is rebuilt when the room changes (build
- * mode, the street), found by a cheap fingerprint of its meshes checked now and then.
+ * mode), found by a cheap fingerprint of its meshes checked now and then.
+ *
+ * It can keep out of more than one place at once: by the front door (threshold.ts) both the taproom and the street
+ * count, so the camera trailing her through the doorway never meets a wall that isn't there. Each place keeps its own
+ * grid, so walking in and out never rebuilds one.
  */
 
 /** Grid cells, metres on a side. */
@@ -14,27 +18,22 @@ const CELL = 1;
 const RECHECK = 1;
 
 export class CameraCollider {
-  private tris = new Float32Array(0);
-  private cells = new Map<number, number[]>();
-  private stamp = new Uint32Array(0);
-  private visit = 0;
-  private fingerprint = "";
-  private root: Object3D | null = null;
-  private sinceCheck = Infinity;
-  private readonly a = new Vector3();
-  private readonly b = new Vector3();
-  private readonly c = new Vector3();
+  private readonly grids = new Map<Object3D, RoomGrid>();
+  private active: RoomGrid[] = [];
 
-  /** Points the collider at a room (the tavern or the street), rebuilding its grid if the room has changed. */
-  use(root: Object3D, dt: number): void {
-    this.sinceCheck += dt;
-    if (root === this.root && this.sinceCheck < RECHECK) return;
-    this.sinceCheck = 0;
-    const print = fingerprintOf(root);
-    if (root === this.root && print === this.fingerprint) return;
-    this.root = root;
-    this.fingerprint = print;
-    this.build(root);
+  /**
+   * Points the collider at the places it keeps out of (the tavern, the street, or both by the door), rebuilding a
+   * place's grid if it has changed. One taken up again after a while is checked straight away.
+   */
+  use(rooms: Object3D | readonly Object3D[], dt: number): void {
+    const list: readonly Object3D[] = rooms instanceof Object3D ? [rooms] : rooms;
+    const was = this.active;
+    this.active = list.map((root) => {
+      let grid = this.grids.get(root);
+      if (!grid) this.grids.set(root, (grid = new RoomGrid(root)));
+      grid.refresh(was.includes(grid) ? dt : Infinity);
+      return grid;
+    });
   }
 
   /**
@@ -58,7 +57,39 @@ export class CameraCollider {
     for (const [p, q] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       starts.push(from.x + (sx * p + lx * q) * radius, from.y + (sy * p + ly * q) * radius, from.z + (sz * p + lz * q) * radius);
     }
+    let nearest = far;
+    for (const grid of this.active) nearest = grid.nearestHit(starts, from, dir, far, radius, nearest);
+    return nearest;
+  }
+}
 
+/** One place's triangles, in a grid on the floor plan. */
+class RoomGrid {
+  private tris = new Float32Array(0);
+  private cells = new Map<number, number[]>();
+  private stamp = new Uint32Array(0);
+  private visit = 0;
+  private fingerprint: string | null = null;
+  private sinceCheck = Infinity;
+  private readonly a = new Vector3();
+  private readonly b = new Vector3();
+  private readonly c = new Vector3();
+
+  constructor(private readonly root: Object3D) {}
+
+  /** Now and then (or now, `dt` Infinity), rebuilds the grid if the place has changed. */
+  refresh(dt: number): void {
+    this.sinceCheck += dt;
+    if (this.sinceCheck < RECHECK) return;
+    this.sinceCheck = 0;
+    const print = fingerprintOf(this.root);
+    if (print === this.fingerprint) return;
+    this.fingerprint = print;
+    this.build();
+  }
+
+  /** The nearest hit closer than `nearest` of the rays from `starts` along `dir`, or `nearest`. */
+  nearestHit(starts: readonly number[], from: Vector3, dir: Vector3, far: number, radius: number, nearest: number): number {
     // The cells under the swept ball.
     const minX = Math.min(from.x, from.x + dir.x * far) - radius;
     const maxX = Math.max(from.x, from.x + dir.x * far) + radius;
@@ -69,7 +100,6 @@ export class CameraCollider {
       this.stamp.fill(0);
       this.visit = 1;
     }
-    let nearest = far;
     const { tris, stamp } = this;
     for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++) {
       for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
@@ -89,14 +119,15 @@ export class CameraCollider {
     return nearest;
   }
 
-  private build(root: Object3D): void {
+  private build(): void {
+    const root = this.root;
     root.updateMatrixWorld(true);
     const all: number[] = [];
     const { a, b, c } = this;
     root.traverse((object) => {
       const mesh = object as Mesh & { isSkinnedMesh?: boolean; isInstancedMesh?: boolean };
-      // Only the room's own still shapes: not people, nor instanced grass, nor anything hidden.
-      if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || !visibleAll(mesh)) return;
+      // Only the room's own still shapes: not people, nor instanced grass, nor anything hidden in it.
+      if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || !shownIn(mesh, root)) return;
       const position = mesh.geometry.getAttribute("position");
       if (!position) return;
       const index = mesh.geometry.index;
@@ -138,8 +169,13 @@ function key(x: number, z: number): number {
   return (x + 2048) * 4096 + (z + 2048);
 }
 
-function visibleAll(object: Object3D): boolean {
-  for (let o: Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
+/**
+ * Whether `object` shows as part of `root`: nothing between them hidden, nor marked `userData.cameraSkip` (a door
+ * that swings, which the grid would hold in one pose). Whether the place itself is shown doesn't count (the street
+ * is hidden while she's deep inside), so hiding and showing it never rebuilds its grid.
+ */
+function shownIn(object: Object3D, root: Object3D): boolean {
+  for (let o: Object3D | null = object; o && o !== root; o = o.parent) if (!o.visible || o.userData.cameraSkip) return false;
   return true;
 }
 
@@ -151,7 +187,7 @@ function fingerprintOf(root: Object3D): string {
     const mesh = object as Mesh;
     if (!mesh.isMesh) return;
     meshes++;
-    ids = (ids * 31 + mesh.geometry.id + (visibleAll(mesh) ? 1 : 0)) % 1_000_000_007;
+    ids = (ids * 31 + mesh.geometry.id + (shownIn(mesh, root) ? 1 : 0)) % 1_000_000_007;
   });
   return `${meshes}:${ids}`;
 }

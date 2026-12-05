@@ -53,6 +53,8 @@ const SUN_SIDE = -0.6;
 const GLOW_NIGHT = 1;
 const GLOW_DAY = 3.2;
 const GLOW_TWILIGHT = 0xffb070;
+/** Seconds the background takes to turn from the room's dark to the sky, or back, as she goes out of the door or in. */
+const SKY_EASE_SECONDS = 1;
 
 export interface LightingOptions {
   /** Paint the background with the sky's colour. For outdoor scenes; indoors the background is left alone. */
@@ -69,9 +71,13 @@ export class DayNightLighting {
   readonly sun = new DirectionalLight();
   private readonly glow: MeshLambertMaterial[] = [];
   private readonly scratch = new Color();
-  /** Whether the background is the sky (outdoors) or the dark of the room (indoors). */
-  private sky: boolean;
+  /**
+   * How much the background is the sky (1, the street can be seen) rather than the dark of the room (0), eased
+   * between the two (setSky) so going out of the door or in never snaps it.
+   */
+  private sky: number;
   private readonly indoorBackground: Color;
+  private readonly background = new Color();
 
   constructor(
     private readonly scene: Scene,
@@ -80,15 +86,17 @@ export class DayNightLighting {
     // The sun casts no shadows: indoors it would need the walls to block it, which is not worth the cost yet.
     this.sun.castShadow = false;
     scene.add(this.ambient, this.hemisphere, this.sun, this.sun.target);
-    this.sky = Boolean(options.sky);
+    this.sky = options.sky ? 1 : 0;
     this.indoorBackground = scene.background instanceof Color ? scene.background.clone() : new Color(0x050404);
   }
 
-  /** Paints the sky behind everything while she's outdoors, and the room's dark again once she's back in. */
-  setSky(on: boolean): void {
-    if (on === this.sky) return;
-    this.sky = on;
-    if (!on) this.scene.background = this.indoorBackground.clone();
+  /**
+   * Paints the sky behind everything while the street can be seen (she's out, or its door is open), and the room's
+   * dark again once it can't, easing over SKY_EASE_SECONDS; `dt` of Infinity (the default) snaps it.
+   */
+  setSky(on: boolean, dt = Infinity): void {
+    const step = dt / SKY_EASE_SECONDS;
+    this.sky = Math.min(1, Math.max(0, this.sky + (on ? step : -step)));
   }
 
   /** Makes every material named in `names` under `root` glow with the sky outside, like window glass. */
@@ -132,10 +140,10 @@ export class DayNightLighting {
       material.emissive.setHex(0xffffff).lerp(this.scratch.setHex(GLOW_TWILIGHT), twilight * 0.7);
     }
 
-    if (this.sky) {
-      const background = this.scene.background instanceof Color ? this.scene.background : new Color();
-      blend(NIGHT.background, DAY.background, background).lerp(this.scratch.setHex(TWILIGHT_SKY), twilight * 0.6);
-      this.scene.background = background;
-    }
+    // The sky's colour for the hour, eased in over the room's dark.
+    const background = this.background;
+    blend(NIGHT.background, DAY.background, background).lerp(this.scratch.setHex(TWILIGHT_SKY), twilight * 0.6);
+    const sky = this.sky * this.sky * (3 - 2 * this.sky);
+    this.scene.background = background.lerpColors(this.indoorBackground, background, sky);
   }
 }

@@ -1,0 +1,130 @@
+/*
+ * A talk played out on the floor (livetalk.ts): who's speaking and what, as a subtitle low in the middle of the
+ * screen, and her answers as a short numbered list just right of the dot, so she can keep looking round the room.
+ * Nothing here takes the mouse: the pointer stays with the game, and a click is E.
+ */
+#live-talk {
+  display: none;
+  pointer-events: none;
+  font: 15px/1.35 var(--font);
+  color: var(--text-bright);
+  text-shadow: var(--shadow);
+}
+
+#live-talk.open {
+  display: block;
+}
+
+#live-talk.hidden {
+  display: none;
+}
+
+/* The subtitle: the speaker's name in gold, then the line, on a dark band so it reads over the bright room. */
+#live-talk .live-subtitle {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(760px, 70vw);
+  padding: 6px 14px;
+  text-align: center;
+  background: rgba(10, 6, 3, 0.72);
+  border: 2px solid rgba(0, 0, 0, 0.8);
+  z-index: 6;
+}
+
+#live-talk .live-subtitle[hidden] {
+  display: none;
+}
+
+#live-talk .live-name {
+  margin-right: 8px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+#live-talk .live-name:empty {
+  display: none;
+}
+
+#live-talk .live-subtitle.yours .live-name {
+  color: #f4a7c0;
+}
+
+/* Narration: no name, set in a quieter colour, as the talk screen sets it. */
+#live-talk .live-subtitle.narration .live-text {
+  font-style: italic;
+  color: var(--text);
+}
+
+/* Her answers, beside the dot: small, so the middle of the room stays clear. */
+#live-talk .live-answers {
+  display: none;
+  position: fixed;
+  left: calc(50% + 28px);
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: min(420px, 44vw);
+  z-index: 6;
+}
+
+#live-talk.choosing .live-answers {
+  display: block;
+}
+
+#live-talk .live-choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#live-talk .live-choices li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0;
+  padding: 3px 10px 3px 4px;
+  background: rgba(10, 6, 3, 0.62);
+  border-left: 3px solid transparent;
+}
+
+#live-talk .live-choices li.on {
+  background: rgba(58, 38, 21, 0.9);
+  border-left-color: var(--gold);
+  color: var(--gold);
+}
+
+#live-talk .live-choices li.disabled {
+  color: var(--text-muted);
+}
+
+#live-talk .live-choices .key {
+  flex: none;
+  min-width: 18px;
+  padding: 0 3px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--wood-darkest);
+  text-shadow: none;
+  background: var(--parchment);
+}
+
+#live-talk .live-choices li.on .key {
+  background: var(--gold);
+}
+
+#live-talk .live-choices li.disabled .key {
+  background: var(--text-muted);
+}
+
+#live-talk .live-choices .heat-tag {
+  margin-left: 4px;
+}
+
+#live-talk .live-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}

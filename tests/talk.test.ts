@@ -173,12 +173,14 @@ describe("drinking", () => {
 
   it("slows the tap", () => {
     const t = atNight(0, 0);
+    const tap: Target = { kind: "station", station: "tap" };
+    // The pour is held at the tap (holdwork.ts): drunk, it takes longer to fill.
+    const sober = t.prompt(0, tap)!.hold!.seconds;
     t.drunk = 1;
-    t.interact(0, { kind: "station", station: "tap" });
-    run(t, 1.6);
-    expect(t.aleReady).toBe(0);
-    run(t, 0.8);
-    expect(t.aleReady).toBe(1);
+    const drunk = t.prompt(0, tap)!.hold!.seconds;
+    expect(sober).toBeLessThanOrEqual(1.5);
+    expect(drunk).toBeGreaterThan(1.6);
+    expect(drunk).toBeLessThanOrEqual(2.4);
   });
 });
 
@@ -195,7 +197,6 @@ describe("a drink as a tip", () => {
     t.guestArrived(guest.id);
     t.interact(0, { kind: "station", station: "tap" });
     run(t, 2);
-    t.interact(0, { kind: "station", station: "tap" });
     t.interact(0, at(guest));
     return t;
   }
@@ -302,7 +303,6 @@ describe("a drink as a tip", () => {
       t.chooseTalk(t.talkChoices.length - 1);
       t.interact(0, { kind: "station", station: "tap" });
       run(t, 2);
-      t.interact(0, { kind: "station", station: "tap" });
       const guest = t.guests[0];
       guest.status = "waiting";
       // The first roll lets them tip you a drink; the rest pass over the compliment for a favor.
@@ -319,7 +319,6 @@ describe("a drink as a tip", () => {
     t.chooseTalk(t.talkChoices.length - 1);
     t.interact(0, { kind: "station", station: "tap" });
     run(t, 2);
-    t.interact(0, { kind: "station", station: "tap" });
     const guest = t.guests[0];
     guest.status = "waiting";
     t.interact(0, at(guest));

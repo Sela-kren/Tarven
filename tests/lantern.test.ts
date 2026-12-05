@@ -62,7 +62,6 @@ function served(t: Tavern, dice: () => number, before: (guest: Guest) => void = 
   guest.mood = "lust";
   t.interact(0, { kind: "station", station: "tap" });
   run(t, 2);
-  t.interact(0, { kind: "station", station: "tap" });
   guest.lust = 10;
   guest.patience = 0.01; // No tip, so no tip chat in the way.
   before(guest);

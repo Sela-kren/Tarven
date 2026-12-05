@@ -67,7 +67,9 @@ describe("upstairs pieces", () => {
 
   it("the stair well's floor is level with y = 0", () => {
     const well = UPSTAIRS_PIECES.stairWell.build(m);
-    const floor = well.children.filter((child) => child instanceof Mesh && (child.material as MeshStandardMaterial).name === "T_floor");
+    // The pub's oak floor since the rooms went modern (2026-12-04).
+    const floor = well.children.filter((child) => child instanceof Mesh && (child.material as MeshStandardMaterial).name === "TP_floor");
+    expect(floor.length).toBeGreaterThan(0);
     for (const board of floor) expect(new Box3().setFromObject(board).max.y).toBeCloseTo(0, 3);
   });
 

@@ -1,0 +1,447 @@
+/*
+ * Her phone (phone.ts): a phone in the bottom-right corner of the screen in the tavern's colours (dark wood, a gold
+ * edge, parchment text), and, with its camera open, bigger in the middle of the screen with the room showing through
+ * its screen (phonecam.ts draws the camera's picture onto the game's canvas, behind this box). Its notifications sit
+ * just above the corner, phone up or not.
+ */
+#phone {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: 272px;
+  height: 540px;
+  z-index: 45;
+  font: 13px/1.3 var(--font);
+  color: var(--text-bright);
+  pointer-events: auto;
+}
+
+#phone[hidden] {
+  display: none;
+}
+
+#phone.big {
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  top: 50%;
+  height: min(84vh, 760px);
+  width: calc(min(84vh, 760px) * 0.52);
+  transform: translate(-50%, -50%);
+}
+
+#phone .ph-frame {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 10px 9px 8px;
+  background: linear-gradient(160deg, #2a1d12, var(--wood-darkest) 70%);
+  border: 3px solid var(--gold-dim);
+  border-radius: 26px;
+  box-shadow: 0 0 0 2px #000, 4px 6px 0 rgba(0, 0, 0, 0.55);
+}
+
+#phone .ph-status {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 5px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+#phone .ph-signal {
+  color: var(--text-muted);
+}
+
+#phone .ph-rec,
+#phone .ph-live {
+  color: #ff5a5a;
+  font-weight: 700;
+}
+
+/* The screen: dark glass, or (the camera, drawing the room) see-through, with only a gold line round it. */
+#phone .ph-screen {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1d1626, #0f0b13);
+  border: 2px solid #000;
+}
+
+/*
+ * The camera: the screen's see-through, so the frame round it can't paint behind it. The bezel is the screen's own
+ * shadow instead, spread out to the frame's edge (clipped to its rounded corners), under the status bar and hint.
+ */
+#phone .ph-screen.viewfinder {
+  background: transparent;
+  box-shadow: 0 0 0 600px var(--wood-darkest);
+}
+
+#phone .ph-frame:has(.ph-screen.viewfinder) {
+  background: transparent;
+  overflow: hidden;
+}
+
+#phone .ph-status,
+#phone .ph-hint {
+  position: relative;
+  z-index: 1;
+}
+
+#phone .ph-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#phone .ph-scene[hidden] {
+  display: none;
+}
+
+#phone .ph-app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 8px;
+  overflow-y: auto;
+  text-shadow: var(--shadow);
+}
+
+#phone .ph-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#phone .ph-flash.on {
+  animation: ph-flash 0.35s ease-out;
+}
+
+@keyframes ph-flash {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+#phone .ph-hint {
+  padding: 5px 6px 0;
+  font-size: 10px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+#phone .ph-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 226, 122, 0.25);
+  font-size: 12px;
+}
+
+#phone .ph-head b {
+  color: var(--gold);
+}
+
+#phone .ph-head span,
+#phone .ph-muted {
+  color: var(--text-muted);
+}
+
+#phone p {
+  margin: 0;
+}
+
+#phone .ph-small {
+  font-size: 11px;
+}
+
+#phone .ph-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#phone .ph-btn {
+  font: inherit;
+  font-size: 11px;
+  padding: 4px 6px;
+  color: var(--text-bright);
+  background: rgba(58, 38, 21, 0.92);
+  border: 1px solid var(--wood-light);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#phone .ph-btn b {
+  color: var(--gold);
+  margin-right: 2px;
+}
+
+#phone .ph-btn:hover:not([disabled]) {
+  background: var(--wood-hover);
+}
+
+#phone .ph-btn[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#phone .ph-btn.ph-wide {
+  width: 100%;
+  text-align: left;
+}
+
+#phone .ph-btn.shutter {
+  border-color: var(--gold);
+  background: rgba(160, 122, 44, 0.85);
+}
+
+/* The home screen's apps, in a grid of square icons. */
+#phone .ph-apps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 6px 0;
+}
+
+#phone .ph-appicon {
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 6px;
+  border-radius: 12px;
+  font-size: 11px;
+  background-size: 34px;
+  background-repeat: no-repeat;
+  background-position: center 22%;
+}
+
+#phone .ph-appicon.cam { background-color: #3a2a4a; }
+#phone .ph-appicon.roll { background-color: #2b3a4a; }
+#phone .ph-appicon.feed { background-color: #4a2b36; }
+#phone .ph-appicon.dms { background-color: #2b4a3a; }
+#phone .ph-appicon.live { background-color: #5a1f1f; }
+
+#phone .ph-notes {
+  margin: 0;
+  padding-left: 14px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+#phone .ph-notes li {
+  margin-bottom: 3px;
+}
+
+/* The camera: chips along the top, the meter and its buttons along the bottom, the room between. */
+#phone .ph-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#phone .ph-chip {
+  padding: 1px 6px;
+  font-size: 10px;
+  background: rgba(10, 6, 3, 0.7);
+  border: 1px solid rgba(255, 226, 122, 0.4);
+  border-radius: 8px;
+}
+
+#phone .ph-chip.hot {
+  color: #ff8fb0;
+  border-color: #ff8fb0;
+}
+
+#phone .ph-spacer {
+  flex: 1;
+}
+
+#phone .ph-meter {
+  padding: 4px 6px;
+  font-size: 11px;
+  background: rgba(10, 6, 3, 0.72);
+  border-radius: 6px;
+}
+
+#phone .ph-meter:empty {
+  display: none;
+}
+
+/* The roll: the picked photo big, the rest in a strip under it. */
+#phone .ph-photo {
+  position: relative;
+  align-self: center;
+  width: 62%;
+}
+
+#phone .ph-photo img {
+  display: block;
+  width: 100%;
+  border: 2px solid var(--gold-dim);
+  border-radius: 6px;
+}
+
+#phone .ph-photo .ph-chip {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+}
+
+#phone .ph-thumbs,
+#phone .ph-posts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+#phone .ph-thumb {
+  width: 100%;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+#phone .ph-thumb.on {
+  border-color: var(--gold);
+}
+
+#phone .ph-thumb.posted {
+  opacity: 0.7;
+}
+
+#phone .ph-post {
+  margin: 0;
+}
+
+#phone .ph-post img {
+  width: 100%;
+  border-radius: 4px;
+}
+
+#phone .ph-post figcaption {
+  font-size: 10px;
+  text-align: center;
+  color: #ff8fb0;
+}
+
+#phone .ph-bubble {
+  padding: 6px 8px;
+  background: rgba(233, 214, 168, 0.12);
+  border-radius: 10px 10px 10px 2px;
+}
+
+/* Live: the hype bar, the chat scrolling, and the dare on screen with its timer. */
+#phone .ph-hype,
+#phone .ph-timer {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+#phone .ph-hype i,
+#phone .ph-timer i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ff5a8a, var(--gold));
+}
+
+#phone .ph-timer i {
+  background: #ff5a5a;
+}
+
+#phone .ph-chat {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+#phone .ph-chat li {
+  margin-top: 2px;
+}
+
+#phone .ph-chat b {
+  color: #9fd8ff;
+}
+
+#phone .ph-chat li.her b {
+  color: #f4a7c0;
+}
+
+#phone .ph-chat li.dare {
+  color: var(--gold);
+}
+
+#phone .ph-chat li.tip {
+  color: #8ef0a8;
+}
+
+#phone .ph-dare {
+  padding: 6px;
+  background: rgba(90, 31, 31, 0.6);
+  border: 1px solid #ff5a5a;
+  border-radius: 8px;
+}
+
+/* Notifications, just above the phone's corner, up or not. */
+#phone-toasts {
+  position: fixed;
+  right: 22px;
+  bottom: 574px;
+  width: 272px;
+  z-index: 46;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+  font: 12px/1.3 var(--font);
+  color: var(--text-bright);
+  text-shadow: var(--shadow);
+}
+
+body:not(.phone-up) #phone-toasts {
+  bottom: 22px;
+}
+
+#phone-toasts .ph-toast {
+  padding: 5px 8px;
+  background: rgba(27, 18, 11, 0.9);
+  border: 1px solid var(--gold-dim);
+  border-radius: 8px;
+  transition: opacity 0.6s;
+}
+
+#phone-toasts .ph-toast.fading {
+  opacity: 0;
+}
+
+/* Phone up: the dot and the prompt are put away; what the dot's on isn't hers to use till the phone is. */
+body.phone-up #aim-dot,
+body.phone-up #prompt {
+  display: none !important;
+}

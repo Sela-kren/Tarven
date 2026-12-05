@@ -216,6 +216,13 @@ def fit_clothes(body, cloth, stains=()):
         bw.keep_clothes_clear(body, list(cloth), deep)
     if stains:
         bw.keep_clothes_clear(body, list(stains), dict(deep, gap=bw.CLEAR["gap"] + bw.STAIN_LIFT))
+    # Then the rest of the fitting her clothes in the master had (tools/blender/cloth_fit.py, 2026-12-05): long edges
+    # split where they lie on her, small holes on her closed, the old body's crumples eased out, every edge and face
+    # (not only the corners) kept off her skin and the patches on it, the skin's bone weights, the stains carried along.
+    import cloth_fit
+    garments = [o for o in cloth if o.name.startswith("Female_Cloth")]
+    if garments:
+        cloth_fit.fit(body, garments, list(stains))
 
 
 def save_blend(path=None):

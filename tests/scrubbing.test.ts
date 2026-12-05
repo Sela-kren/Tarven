@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Tavern } from "../src/game/tavern";
 
 describe("washing at the tub", () => {
-  it("is one press with empty hands: the whole tub, and a sparkle", () => {
+  it("is one go with empty hands (held at the tub, holdwork.ts): the whole tub, and a sparkle", () => {
     const t = new Tavern(11);
     t.tub.push("dish", "cup", "dish");
     const clean = { ...t.cleanWare };

@@ -10,6 +10,7 @@ import { desirePenalties, horny, WET_PLEASURE, type DesirePenalties } from "./de
 import { KINK_NAMES } from "./kinktalk";
 import { METER_NAMES, METERS, PASSIVE_BY_ID, PASSIVE_GROUPS } from "./passives";
 import { DIFFICULTIES, HOLD_BASE, PREFER_PUSH, writeTouchSettings, type Difficulty } from "./touchsettings";
+import { readSensitivity, SENSITIVITY_RANGE, writeSensitivity } from "./viewmode";
 import { FRIEND_AT, FRIEND_PERK, FRIEND_RARITY, POSTING_FEE, RARITY_NAME, STAFF_BY_ID, STAFF_PERK_BY_ID, staffStage, staffStageLine, staffTier, type StaffMember } from "./staff";
 import { GUILD_COUNTER_COST, REVEL_HALL_COST } from "./tavern";
 import * as Feed from "./feedstar";
@@ -101,6 +102,17 @@ export function showSettingsMenu(game: Game, back: () => void): void {
   box.insertBefore(
     // Letting go plays a sound at the new level, so you hear what you've picked.
     slider("Effects", settings.effects, (effects) => game.audio.change({ effects, muted: false }), () => game.audio.play("click")),
+    menu,
+  );
+
+  // How fast the mouse turns the camera in third and first person (viewmode.ts), 1x being the default.
+  box.insertBefore(
+    ranged(
+      "Mouse",
+      Math.round(readSensitivity() * 100),
+      { min: SENSITIVITY_RANGE.min * 100, max: SENSITIVITY_RANGE.max * 100, step: 5, format: (value) => `${(value / 100).toFixed(2)}x` },
+      (value) => writeSensitivity(value / 100),
+    ),
     menu,
   );
 
@@ -377,14 +389,17 @@ function showCutInTester(game: Game, back: () => void): void {
 const poseTester: { guest: GuestKind; joins: boolean } = { guest: "soldier", joins: false };
 
 /**
- * In development, from the ] panel: every sex-scene pose (sexpose.ts), shown in the big picture in the game's own
- * camera, with a man as the lead and, if asked, one at each join. \ takes it down.
+ * In development, from the ] panel: every sex-scene pose (sexpose.ts), played live in the room where she stands
+ * (livescene.ts), with a man as the lead and, if asked, one at each join. [ steps to the next pose, \ ends it.
  */
 function showScenePoseTester(game: Game, back: () => void): void {
   const again = () => showScenePoseTester(game, back);
   game.openMenu(
     "Dev: Scene pose tester",
-    ["Pick a pose to show it now in the big picture. \\ takes it down."],
+    [
+      "Pick a pose to play it live in the room, where she stands (a table pose at the nearest table, a wall pose at the nearest wall).",
+      "The mouse turns the camera round them, the wheel zooms, V looks out of her eyes. W / S speed the rhythm up and down. [ next pose, \\ ends it.",
+    ],
     [
       {
         label: `Guest: ${poseTester.guest} (next)`,

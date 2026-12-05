@@ -12,7 +12,8 @@ was last made or merged) and the new build. For each of her objects:
   - both changed: the new build's object, with the user's moves (master - baseline) put on it, point for point when
     the points are the same, else from the nearest point of the baseline;
   - new in the build: added;  gone from the build: kept if the user changed it, else removed.
-Materials the user changed are kept; the rest follow the build. The armature follows the build. An object marked
+Materials the user changed are kept; the rest follow the build. The armature follows the build (her soft bust, foot
+hand and collarbone bones are then put back on it: bust_soft.py, foot_bones.py, hand_bones.py, shoulder_bones.py). An object marked
 "tarven_keep" (her hand-sculpted skin, swap_sculpt.py) is always the master's; clothes coming in from the build are
 then fitted to it (core.fit_clothes).
 Before writing, the master is backed up to ref/_sculpt_backups; the baseline becomes the new build.
@@ -285,6 +286,62 @@ def main():
         import foot_shoes
         print("foot_bones:", foot_bones.apply(rig, list(master.all_objects)))
         print("foot_shoes:", foot_shoes.build(rig, master))
+    # Her hand bones (hand_bones.py: a wrist, three joints a finger, forearm twist): the build's armature still has the
+    # old three-bone hands; her body (kept) has the new weights and the joints they were placed at, and the build's
+    # clothes and stains take their shares from it.
+    body = master.all_objects.get("Female_Body")
+    if rig is not None and body is not None and body.get("tarven_hand_joints"):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        import hand_bones
+        print("hand_bones:", hand_bones.apply(rig, list(master.all_objects)))
+    # Her collarbones (shoulder_bones.py: a Clavicle each side between Torso and UpperArm) made again from the joints kept
+    # on her body; her body keeps its own smooth neck and shoulder weights, and the build's clothes and stains take
+    # theirs from her skin.
+    if rig is not None and body is not None and body.get("tarven_shoulder_joints"):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        import shoulder_bones
+        print("shoulder_bones:", shoulder_bones.apply(rig, list(master.all_objects)))
+    # Her hip and elbow bends (hip_bones.py, elbow_bones.py, 2026-12-05: a HipBend at each thigh's joint, an ElbowBend at
+    # each elbow, turned by half the thigh's / forearm's bend in the game) made again on the build's armature; her body
+    # keeps its weights round them (tarven_hip_bend / tarven_elbow_bend say they're laid out), and the build's clothes
+    # and stains take theirs from her skin (elbow_bones.apply ends with cloth_fit's weights step on every garment).
+    # Her joints where she bends (joint_pivots.py, 2026-12-05: her head 3 cm back, her hips 3 cm forwards, her knees
+    # 1.2 cm back, each with the shape_shift that keeps the sliders' centres), before the bones made at them.
+    if rig is not None and body is not None and body.get("tarven_joint_pivots"):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        import joint_pivots
+        print("joint_pivots:", joint_pivots.apply(rig, list(master.all_objects)))
+    if rig is not None and body is not None and body.get("tarven_hip_bend"):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        import hip_bones
+        print("hip_bones:", hip_bones.apply(rig, list(master.all_objects)))
+    if rig is not None and body is not None and body.get("tarven_elbow_bend"):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        import elbow_bones
+        print("elbow_bones:", elbow_bones.apply(rig, list(master.all_objects), refit=False))
+    # Her knees', wrists' and deltoids' corrective bones (knee_bones.py, wrist_bones.py, shoulder_bones.deltoid_apply,
+    # 2026-12-05) made again on the build's armature; her body keeps its weights round them. Then the patches on her
+    # skin follow it and every garment takes her skin's weights (cloth_fit's weights step), as joint_rig.py does.
+    if rig is not None and body is not None and body.get("tarven_knee_bend"):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        import knee_bones
+        import wrist_bones
+        import shoulder_bones
+        import joint_bones
+        import cloth_fit
+        print("knee_bones:", knee_bones.apply(rig, list(master.all_objects)))
+        if body.get("tarven_wrist_bend"):
+            print("wrist_bones:", wrist_bones.apply(rig, list(master.all_objects)))
+        if body.get("tarven_deltoid"):
+            print("deltoid:", shoulder_bones.deltoid_apply(rig, list(master.all_objects)))
+        groups = [g.name for g in body.vertex_groups]
+        print("overlays:", joint_bones.overlays_follow(body, groups))
+        garments = [o for o in master.all_objects if o.type == "MESH" and o.name.startswith("Female_Cloth")]
+        print("garment weights:", {k: v.get("weights", 0) for k, v in cloth_fit.fit(body, garments, steps=("weights",)).items()})
+    elif rig is not None and body is not None and body.get("tarven_elbow_bend"):
+        import cloth_fit
+        garments = [o for o in master.all_objects if o.type == "MESH" and o.name.startswith("Female_Cloth")]
+        cloth_fit.fit(body, garments, steps=("weights",))
 
     out = opts["master_out"] or core.master_path()
     if not opts["master_out"]:

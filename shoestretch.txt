@@ -1,0 +1,7 @@
+40 shoe meshes
+run 0 Female_ShoesThighboot_2 [T_leather]: edge grows 1.1 cm (rest 2.5 cm); 2150 (-0.162, 0.465, -0.018) on Female_Shin_L:0.90 Female_Thigh_L:0.10 | 2126 (-0.164, 0.445, -0.004) on Female_Shin_L:1.00
+run 1 Female_ShoesThighboot_2 [T_leather]: edge grows 1.1 cm (rest 2.5 cm); 2150 (-0.162, 0.465, -0.018) on Female_Shin_L:0.90 Female_Thigh_L:0.10 | 2126 (-0.164, 0.445, -0.004) on Female_Shin_L:1.00
+run 3 Female_ShoesThighboot_2 [T_leather]: edge grows 1.5 cm (rest 3.1 cm); 4532 (0.172, 0.485, 0.011) on Female_Shin_R:0.83 Female_Thigh_R:0.17 | 4507 (0.157, 0.465, 0.029) on Female_Shin_R:0.97 Female_Thigh_R:0.03
+run 4 Female_ShoesThighboot_2 [T_leather]: edge grows 1.2 cm (rest 3.6 cm); 4510 (0.162, 0.465, -0.018) on Female_Shin_R:0.90 Female_Thigh_R:0.10 | 4485 (0.167, 0.445, 0.011) on Female_Shin_R:1.00
+run 5 Female_ShoesThighboot_2 [T_leather]: edge grows 1.2 cm (rest 3.6 cm); 4510 (0.162, 0.465, -0.018) on Female_Shin_R:0.90 Female_Thigh_R:0.10 | 4485 (0.167, 0.445, 0.011) on Female_Shin_R:1.00
+run 7 Female_ShoesThighboot_2 [T_leather]: edge grows 1.4 cm (rest 2.5 cm); 2150 (-0.162, 0.465, -0.018) on Female_Shin_L:0.90 Female_Thigh_L:0.10 | 2126 (-0.164, 0.445, -0.004) on Female_Shin_L:1.00

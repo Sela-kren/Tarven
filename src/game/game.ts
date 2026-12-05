@@ -99,7 +99,7 @@ import { lanternSupplies, revelSupplies } from "./lanternplans";
 import { GuestActor, Walker } from "./guests";
 import { softHeft } from "./heft";
 import { ROLES, statsOf, type GuestRole } from "./guestroles";
-import { cloneLayout, emptyLayout, footprint, HousePlan, seatSpecs, type FurnitureKind, type HouseLayout, type Placed } from "./house";
+import { BAR, cloneLayout, emptyLayout, footprint, HousePlan, seatSpecs, type FurnitureKind, type HouseLayout, type Placed } from "./house";
 import { HouseView } from "./houseview";
 import { COIN, FLAME, heatTag, StatsHud, VILLAGERS } from "./hud";
 import { changeLabel, dayIcon, dayStory, statusLines, townTalk, type Standing } from "./daystory";
@@ -158,6 +158,11 @@ import {
   type FaceShape,
 } from "./face";
 import { DialogueBox } from "./dialogue";
+import { FACE_RATE, LiveTalk, talkIsLive, TURN_MIN_ANGLE, TURN_SECONDS, walkedAway } from "./livetalk";
+import { Phone, strolling, type FilmSource } from "./phone";
+import type { PropSpot } from "./phonecam";
+import { shootOutfitOf } from "./phoneshot";
+import { yawOff, yawToward, type ViewMode } from "./viewmode";
 import { MessageLog } from "./messagelog";
 import { UnlockToasts, type Toast } from "./unlocktoast";
 import { bonusText, TITLE_BY_ID } from "./titles";
@@ -168,7 +173,10 @@ import { BODY_SKILLS, STATS, type SkillId, type StatId } from "./skills";
 import { AiNarrator } from "./ainarrator";
 import { setFlavorSource } from "./flavor";
 import { SpeechBubbles, type Speaker } from "./speech";
-import { buildStreet, TAVERN_DOOR, type Street } from "./street";
+import { GuestIcons } from "./guesticons";
+import { buildStreet, TAVERN_DOOR, TAVERN_FRONT_Z, TAVERN_GATE, type Street } from "./street";
+import { closeShell, closeViewShown, holdCloseView } from "./closeview";
+import { FRONT_DOOR, FRONT_DOOR_BLOCK, sideOf, streetSeenThroughGlass, zoneOf, type Zone } from "./threshold";
 import { MAX_PUSHERS } from "./grass";
 import { actEffect, outfitNoticed, walkOfShame, type SeenEffect, type SeenFacts } from "./beingseen";
 import type { RecruitOutfit } from "./recruits";
@@ -200,12 +208,14 @@ import type { Fight, Foe } from "./fight";
 import { brawlBeats, intimateOf, intimateScene, takenOf, takenScene, touchScene, TOUCH_SCENE_HOLD, type IntimateRun } from "./brawlscene";
 import { scenePose } from "./brawlscenes";
 import type { LewdPart } from "./brawlai";
-import { SCENE_JOINS, type ScenePoseName } from "./sexpose";
+import { SCENE_JOINS, SCENE_POSE_LIST, SCENE_POSES, type ScenePoseName } from "./sexpose";
 import { FATIGUE_LABELS } from "./herstate";
 import { Body, Sibling, SHOW_POSES, WALK_STYLE_NAMES, type MoveView, type Reaction, type ShowPose, type SoftPart } from "./player";
 import { cutInPieces, stripLadder, topPull } from "./wardrobe";
 import { COAT_SECTIONS, COAT_STAGES, type CoatSection } from "./cum";
 import { applyRetroLook, solidRetroMaterial } from "./retro";
+import { HOLD_SOUNDS, holdPrompt, HoldTracker, workMotion } from "./holdwork";
+import { applyMotion, FirstPersonHands, HoldRing, makeRag, wrapHeld } from "./handview";
 import { QuestMap } from "./questmap";
 import {
   BOTTLE_KINDS,
@@ -236,6 +246,7 @@ import {
   type Phase,
   type Prompt,
   type Station,
+  type TalkChoice,
   type TalkLine,
   type Target,
   type TavernSave,
@@ -243,7 +254,10 @@ import {
   type UpgradeId,
   type Ware,
 } from "./tavern";
-import { makeSeat, type World } from "./world";
+import { BAR_HEIGHT, makeSeat, TABLE_HEIGHT, type World } from "./world";
+import { BED_TOP, LiveScene, type LiveCastMember, type LiveSceneInfo } from "./livescene";
+import { PACE_NAMES } from "./scenerhythm";
+import { feetClear, findStageSpot, stageNeeds, type StageAnchor, type StageKind, type StageRoom } from "./stagespot";
 
 const ROOM: Rect = { minX: -7, maxX: 7, minZ: -5, maxZ: 5 };
 /** How far the follow camera moves around the original room. */
@@ -251,12 +265,19 @@ const CAMERA_LIMIT_X = 0.5;
 const CAMERA_LIMIT_Z = 1;
 const DOOR: Vec2 = { x: -1.5, z: -4.4 };
 const VISITOR_STOP: Vec2 = { x: -1.5, z: -3 };
-/** Everyone comes in from out of sight behind the wall, straight through the door to just inside it. */
-const ENTRANCE: readonly Vec2[] = [{ x: -1.5, z: -6.5 }, { x: -1.5, z: -3.5 }];
+/**
+ * Everyone comes in off the high street, through her yard's gate (street.ts), up the path and through the door to
+ * just inside it, and leaves the same way. Until 2026-12-04 they came from behind the wall, where nobody could see.
+ */
+const ENTRANCE: readonly Vec2[] = [TAVERN_GATE, { x: -1.5, z: -6.5 }, { x: -1.5, z: -3.5 }];
 /** The middle of the front doorway, and how near someone walking must be for it to open. */
 const FRONT_DOORWAY: Vec2 = { x: -1.5, z: -5 };
 const FRONT_DOOR_REACH = 2.2;
 const FRONT_DOOR_SWING_SECONDS = 0.5;
+/** Open this far (0 to 1), the front door's gap lets her through. */
+const FRONT_DOOR_PASSABLE = 0.5;
+/** Within this of the front door's inner face, a shut door she may not go out of tells her why. */
+const FRONT_DOOR_TELL_RANGE = 1.2;
 /** How far apart, in seconds, guests who arrive at once come through the door. */
 const ENTRY_GAP_SECONDS = 0.9;
 /** How long the shut door stays shut after the last guest leaves, before the last-call visitor comes in. */
@@ -330,6 +351,10 @@ const townPerson = (index: number): Townsperson => ({
   female: index % 3 === 1 || index % 4 === 2,
 });
 const ITEM_SCALE = 1.6;
+/** Where her phone's camera looks for the stew in the pot and the tap's tankard (metres up), and the bathroom mirror's middle (furnishings.ts addBathroom: the vanity's round mirror on the east wall). */
+const POT_HEIGHT = 0.95;
+const TAP_HEIGHT = 1.1;
+const MIRROR_AT = new Vector3(13.6, 1.46, 0.05);
 const POT_WARNING_SECONDS = 5;
 const STATION_ICON_HEIGHT = 2;
 const STATION_ARROW_HEIGHT = 2.6;
@@ -382,6 +407,11 @@ const BAR_DANCE_RANGE = 1.1;
 /** How near the foot of the stairs she has to be to let the rooms. */
 const ROOMS_LET_RANGE = 1.4;
 const FRONT_DOOR_RANGE = 1.3;
+/**
+ * Inside, how near the front door she has to be for the street to be drawn while the door's open: the taproom, not
+ * her bedroom or the floor upstairs, where the doorway can't be seen.
+ */
+const STREET_SEEN_FROM = 14;
 const BACK_INSIDE: Vec2 = { x: -1.5, z: -3.8 };
 /** Out in the street, the hour she's reminded to head home, before the sign turns at five (AFTERNOON_HOLD_HOUR). */
 const STREET_REMIND_HOUR = 16;
@@ -407,6 +437,19 @@ const NIGHT_HOUR = 21;
 const SUNSET_SECONDS = 5;
 /** How close you need to be to the middle of the bed to get into it. */
 const BED_RANGE = 1.6;
+/**
+ * A scene played in the room (livescene.ts): the lens its orbit framing is worked out for (the third-person camera's),
+ * the poses her top comes off her breasts for (pulled, never taken off: her hands or his are at them), and the ones her
+ * skirt is held up for, at the back (at her behind) or the front (between her legs).
+ */
+const LIVE_SCENE_FOV = 55;
+/** How loud a stroke landing in a live scene is (the cloth rustle), at the slowest pace; faster is louder. */
+const LIVE_STROKE_LOUDNESS = 0.35;
+const LIVE_CHEST_BARE: ReadonlySet<ScenePoseName> = new Set<ScenePoseName>(["strip", "grope", "suck", "paizuri", "standPaizuri"]);
+const LIVE_BACK_LIFT: ReadonlySet<ScenePoseName> = new Set<ScenePoseName>(["grab", "spank", "doggy", "bentover", "tableBent", "prone", "againstWall", "rimjob"]);
+const LIVE_FRONT_LIFT: ReadonlySet<ScenePoseName> = new Set<ScenePoseName>([
+  "licked", "cowgirl", "reverse", "missionary", "carry", "tableBack", "used", "slumped", "lapRide", "kickCounter", "soldierGangbang", "piledriver",
+]);
 const BED_ARROW_HEIGHT = 1.7;
 /** Outline around whatever E would use, in world units. */
 const TARGET_OUTLINE_WIDTH = 0.022;
@@ -910,6 +953,16 @@ const STEW_REACH = 6;
 const CROWD_FULL = 6;
 const CROWD_BEDROOM_LEVEL = 0.3;
 const RUNNING_STEP_LOUDNESS = 1.6;
+/** Sprinting her feet hit harder still (player.ts sprintAmount past half). */
+const SPRINTING_STEP_LOUDNESS = 2.1;
+/**
+ * A jump (Space, jump.ts) has its own sounds instead of footsteps: the push off the floor (a step and a rustle of her
+ * clothes), then the landing, a heavy step, heavier coming down out of a sprint.
+ */
+const JUMP_PUSH_LOUDNESS = 1.3;
+const JUMP_RUSTLE_LOUDNESS = 0.5;
+const LANDING_LOUDNESS = 2.2;
+const SPRINT_LANDING_LOUDNESS = 2.8;
 /** How fast her feet follow the treads up or down the stairs, per second (eased), so she climbs rather than hops. */
 const STAIR_STEP_RATE = 14;
 
@@ -957,6 +1010,12 @@ export class Game {
     },
     (line) => this.portraitFor(line),
   );
+  /** An ordinary talk played out on the floor, with the night going on round it (livetalk.ts); staged ones use `dialogue`. */
+  private readonly liveTalk = new LiveTalk();
+  /** Her phone (phone.ts): Tab, the camera, her feed, DMs and going live, with the night going on round her. */
+  readonly phone: Phone;
+  /** The camera views at her level (main.ts hands it over): a live talk turns the camera to the guest speaking. */
+  viewMode: ViewMode | null = null;
   /** Standing portraits for conversations: yours, and one per kind of guest and body. */
   private playerPortrait: HTMLCanvasElement | null = null;
   private readonly guestPortraits = new Map<string, HTMLCanvasElement>();
@@ -984,7 +1043,19 @@ export class Game {
   /** What the townsfolk say to her and to each other (streettalk.ts, towntalk.ts). */
   private streetTalk: StreetTalk | null = null;
   private readonly townLayer = new Group();
+  /** Out in the street: which side of the front doorway she's on (threshold.ts), flipped as she steps through it. */
   outdoors = false;
+  /**
+   * Whose walls are in the world's colliders now (threshold.ts): the room's, the street's, or both by the front door;
+   * null when something else has set them (the quest map), so they're set again.
+   */
+  private colliderZone: Zone | null = "inside";
+  /** The front doorway's gap, while it's among the colliders: the door is shut, or she may not go out. */
+  private frontDoorBlock: Rect | null = null;
+  /** She's been told why she can't go out, while she stands at the shut door; told again once she's walked away. */
+  private toldAtDoor = false;
+  /** Whether the street is drawn: she's out, or it can be seen through the open door or from a camera outside. */
+  streetShown = false;
   /**
    * A quest's map she's out walking (questmap.ts), its monsters' layer, the people waiting to brawl her there, and
    * where she set out from. Out there `outdoors` is true too, so the room isn't heard and a save loads her at home.
@@ -1030,6 +1101,8 @@ export class Game {
   /** What the guests are saying out loud, and the bubbles that show it over their heads. */
   private readonly chatter = new Chatter();
   private readonly speech = new SpeechBubbles(element("speech"));
+  /** The icons over the guests, the arrows to those out of sight and the order list (guesticons.ts). */
+  private readonly guestIcons = new GuestIcons();
   private readonly guestLayer = new Group();
   /** What the night left to clean up, drawn in the room. */
   private readonly messLayer: MessLayer;
@@ -1053,6 +1126,13 @@ export class Game {
   private readonly burntMaterial = solidRetroMaterial("T_burnt", BURNT_COLOR);
   /** What each sibling's hands show now, as "item:count", so a change of either rebuilds the model. */
   private readonly carried: [string | null, string | null] = [null, null];
+  /** The group the work in her hands moves (handview.ts wrapHeld), for each sibling, while she holds something. */
+  private readonly heldMovers: [Object3D | null, Object3D | null] = [null, null];
+  /** The job E is being held down for (holdwork.ts): pouring, ladling, scrubbing. */
+  private readonly holdWork = new HoldTracker();
+  /** In first person, what's in her hands held up in the bottom of the view; the ring round the aim dot (handview.ts). */
+  private readonly firstHands: FirstPersonHands;
+  private readonly holdRing = new HoldRing();
   private readonly trayGeometry = new CylinderGeometry(TRAY_RADIUS, TRAY_RADIUS - 0.02, TRAY_THICKNESS, 12).translate(
     0,
     -TRAY_THICKNESS / 2,
@@ -1195,6 +1275,7 @@ export class Game {
     readonly audio: Soundscape,
   ) {
     this.roomScene = scene;
+    this.firstHands = new FirstPersonHands(scene);
     // The lines the AI wrote ahead of time; the narrator asks the live model only for what this doesn't cover.
     void this.narrator.loadBank(`${import.meta.env.BASE_URL}ai-lines.json`);
     // Brawls and duels take their colour lines from the same bank.
@@ -1227,8 +1308,10 @@ export class Game {
     scene.add(this.messLayer.group);
     this.street = buildStreet(assets.streetKit ?? null);
     scene.add(this.street.root);
-    // Wren's red lantern on the front wall outside too, once it's hung (storyprops.ts).
-    addStreetLantern(this.street.root, roomMaterials(world.root), TAVERN_DOOR.x, TAVERN_DOOR.z);
+    // Right outside the front door, but not drawn until it can be seen (updateThreshold).
+    this.street.root.visible = false;
+    // Wren's red lantern on the front wall outside too, once it's hung (storyprops.ts). Her tavern faces north.
+    addStreetLantern(this.street.root, roomMaterials(world.root), TAVERN_DOOR.x, TAVERN_FRONT_Z, Math.PI);
     this.checkpoint = this.tavern.snapshot();
 
     const { props } = assets;
@@ -1310,6 +1393,9 @@ export class Game {
     this.frontDoorHinge.position.copy(FRONT_DOOR_HINGE);
     world.root.add(this.frontDoorHinge);
     this.frontDoorHinge.attach(piece(FRONT_DOOR_NAME));
+    // It swings, so the camera's grid (camcollide.ts) would hold it in one pose: shut, across the doorway she walks
+    // through. The camera keeps off it by its gap among the colliders instead, while that's blocked.
+    this.frontDoorHinge.userData.cameraSkip = true;
 
     // Copied first, because each Sibling moves its body out of the loaded model.
     this.guestModels = { male: cloneSkinned(assets.male), female: cloneSkinned(assets.female) };
@@ -1386,6 +1472,31 @@ export class Game {
       this.heldIcons[1].sprite,
     );
 
+    this.phone = new Phone(
+      {
+        tavern: this.tavern,
+        clock,
+        audio: this.audio,
+        input,
+        allowed: () => this.phoneAllowed(),
+        holder: () => {
+          const body = this.siblings[this.active];
+          return { body, name: BODY_NAMES[this.active], moving: body.moveAmount, out: this.faintLeft > 0 || body.acted !== null };
+        },
+        view: () => this.camera,
+        room: () => this.room,
+        props: () => this.phoneProps(),
+        outfit: () => {
+          const t = this.tavern;
+          return shootOutfitOf(dressOf(stripLadder(t.playerBody, t.playerOutfit, t.playerLegwear, t.playerUnder), t.shownPieces), outfitStyleOf(t.playerOutfit));
+        },
+        scenePicture: () => this.phoneScene(),
+        notice: (text) => this.log.add(text),
+      },
+      scene,
+      renderer,
+    );
+
     this.build = new BuildMode(element("build"), scene, this.houseView, input, {
       camera,
       supplies: () => this.supplies(),
@@ -1433,8 +1544,15 @@ export class Game {
    */
   aim: Aim | null = null;
 
-  /** The place she's in, whose shapes the third-person camera keeps out of (camcollide.ts): the tavern or the street. */
-  get room(): Object3D {
+  /**
+   * The place she's in, whose shapes the third-person camera keeps out of (camcollide.ts): the tavern or the street,
+   * or by the front door both, and the ceiling (outside, the view's own keeping under it stops; threshold.ts).
+   */
+  get room(): Object3D | readonly Object3D[] {
+    if (this.colliderZone === "door") {
+      const ceiling = closeShell();
+      return ceiling ? [this.world.root, this.street.root, ceiling] : [this.world.root, this.street.root];
+    }
     return this.outdoors ? this.street.root : this.world.root;
   }
 
@@ -1511,21 +1629,31 @@ export class Game {
   /** Draws the plan and makes the room behave like it: walls and furniture block, seats go where the chairs are. */
   private applyPlan(): NavGrid {
     const { colliders, seats } = this.world;
-    // The room's walls are the ones that count: she's indoors.
+    // The room's walls are the ones that count: she's indoors (updateThreshold adds the street's by the front door).
     this.outdoors = false;
     this.houseView.rebuild(this.plan);
     colliders.length = 0;
-    colliders.push(...this.staticColliders, ...this.planColliders());
-    if (this.bedroomDoorBlock) colliders.push(this.bedroomDoorBlock);
-    colliders.push(...this.upstairsBlock);
+    colliders.push(...this.roomColliders());
 
     const nav = new NavGrid(colliders, GUEST_CLEARANCE, this.plan.bounds());
+    if (this.frontDoorBlock) colliders.push(this.frontDoorBlock);
+    this.colliderZone = "inside";
     seats.length = 0;
     for (const spec of seatSpecs(this.plan.layout.furniture)) {
       const seat = makeSeat(spec);
       if (nav.findPath(DOOR, seat.approach)) seats.push(seat);
     }
     return nav;
+  }
+
+  /** Everything in the house that stands in her way: its walls and furniture, the doors that are shut, upstairs. */
+  private roomColliders(): Rect[] {
+    return [
+      ...this.staticColliders,
+      ...this.planColliders(),
+      ...(this.bedroomDoorBlock ? [this.bedroomDoorBlock] : []),
+      ...this.upstairsBlock,
+    ];
   }
 
   /** What the current plan cuts off from the front door, in words, or null if everything can still be reached. */
@@ -1970,22 +2098,77 @@ export class Game {
     return held;
   }
 
+  /**
+   * What a sibling's hands show: what she carries, or, while E is held for a job (holdwork.ts), what the job is
+   * making. A mug fills in her hands at the tap (another cup on the tray if she has some already), a cup at the shelf,
+   * a bowl at the pot, and a rag comes out for the cleaning and the washing up.
+   */
+  private handsShow(index: number): { item: Held | "rag"; count: number } | null {
+    const item = this.tavern.carrying[index];
+    const count = this.tavern.carryCount[index];
+    const hold = index === this.active ? this.holdWork.current : null;
+    if (hold?.item) {
+      if (item === "ale" && hold.item === "ale") return { item, count: Math.min(TRAY_CUPS.length, count + 1) };
+      if (!item) return { item: hold.item, count: 1 };
+    } else if (hold) {
+      return { item: "rag", count: 1 };
+    }
+    return item ? { item, count } : null;
+  }
+
+  private makeShown(shown: { item: Held | "rag"; count: number }): Object3D {
+    return shown.item === "rag" ? makeRag() : this.makeHeld(shown.item, shown.count);
+  }
+
   private syncCarried(): void {
     this.siblings.forEach((sibling, index) => {
-      const item = this.tavern.carrying[index];
-      const key = item && `${item}:${this.tavern.carryCount[index]}`;
+      const shown = this.handsShow(index);
+      const key = shown && `${shown.item}:${shown.count}`;
       if (key === this.carried[index]) return;
       this.carried[index] = key;
-      sibling.hold(item ? this.makeHeld(item, this.tavern.carryCount[index]) : null);
-      this.heldIcons[index].show(item);
+      // Wrapped so the work can move it (handview.ts) without moving where she holds it.
+      const wrapped = shown ? wrapHeld(this.makeShown(shown)) : null;
+      sibling.hold(wrapped?.root ?? null);
+      this.heldMovers[index] = wrapped?.mover ?? null;
+      this.heldIcons[index].show(this.tavern.carrying[index]);
     });
+  }
+
+  /**
+   * Once the camera is placed for the frame (main.ts): the work moves what's in her hands, and in first person a copy
+   * of it is held up in the bottom of the view, hers (down at her chest, out of sight) hidden meanwhile (handview.ts).
+   */
+  placeHands(): void {
+    // Out of play (a talk, a menu, a scene) nothing is being held: E let go there doesn't count.
+    if (this.screen !== "play" && this.holdWork.current) {
+      this.holdWork.cancel();
+      this.showHold(null);
+    }
+    const index = this.active;
+    const hold = this.holdWork.current;
+    const shown = this.handsShow(index);
+    let motion = hold ? workMotion(hold.work, this.holdWork.progress ?? 0, this.time) : null;
+    // A tray stays level while another cup is poured onto it: only a cup held on its own tips under the tap.
+    const tray = shown?.item === "ale" || shown?.item === "dirty";
+    if (motion && tray) motion = { ...motion, tilt: 0 };
+    const firstPerson = this.screen === "play" && this.aim !== null && !this.aim.flat;
+    this.siblings.forEach((_, i) => {
+      const mover = this.heldMovers[i];
+      if (!mover) return;
+      applyMotion(mover, i === index ? motion : null);
+      // Hers is out of sight below the camera in first person, and the copy in view stands in for it.
+      if (mover.parent) mover.parent.visible = i !== index || !firstPerson;
+    });
+    const key = shown && `${shown.item}:${shown.count}`;
+    this.firstHands.show(key, () => this.makeShown(shown!), tray || shown?.item === "cask");
+    this.firstHands.place(this.camera, firstPerson, motion);
   }
 
   private syncStations(): void {
     const { tavern } = this;
     let tap: IconName | null = null;
     if (tavern.aleReady > 0) tap = "ale";
-    else if (tavern.pourLeft !== null) tap = "dots";
+    else if (this.holdWork.current?.work === "pour") tap = "dots";
     else if (tavern.tapLeft === 0) tap = "alert";
     this.tapIcon.show(tap);
 
@@ -2005,6 +2188,8 @@ export class Game {
     this.potStew.material = tavern.potState === "burnt" ? this.burntMaterial : this.potStewMaterial;
   }
 
+  private readonly webAim = new Vector3();
+
   private findTarget(): { target: Target; at: Vector3; height: number; prompt: Prompt } | null {
     const player = this.siblings[this.active];
     const position = player.position;
@@ -2014,12 +2199,14 @@ export class Game {
     let best: { target: Target; at: Vector3; height: number; prompt: Prompt; score: number } | null = null;
 
     const { aim } = this;
-    const consider = (target: Target, at: Vector3, height: number, range: number) => {
+    // `aimAt` and `aimTop`: where the dot has to be, when that isn't over `at` (a cobweb on the wall, reached from
+    // the floor in front of it).
+    const consider = (target: Target, at: Vector3, height: number, range: number, aimAt = at, aimTop = height) => {
       const [dx, dz] = [at.x - position.x, at.z - position.z];
       const distance = Math.hypot(dx, dz);
       if (distance > range) return;
       // In third and first person (viewmode.ts) it's what the dot in the middle of the screen is on.
-      const off = aim ? aimOff(aim, at, height) : 0;
+      const off = aim ? aimOff(aim, aimAt, aimTop) : 0;
       if (off > AIM_CONE) return;
       const prompt = this.tavern.prompt(this.active, target);
       if (!prompt) return;
@@ -2047,6 +2234,8 @@ export class Game {
     }
     if (this.outdoors) {
       for (const spot of this.street.spots) {
+        // Her own door she just walks through (threshold.ts).
+        if (spot.place === "home") continue;
         consider({ kind: "street", place: spot.place, label: spot.label }, spot.at, STATION_ARROW_HEIGHT, spot.range);
       }
       // Anyone out in the street can be stopped for a word.
@@ -2076,7 +2265,13 @@ export class Game {
           : mess.kind === "cobweb"
             ? [COBWEB_ARROW_HEIGHT, COBWEB_RANGE]
             : [FLOOR_MESS_ARROW_HEIGHT, FLOOR_MESS_RANGE];
-      consider({ kind: "mess", id: mess.id }, nearest, height, range);
+      // A cobweb is aimed at where it hangs on the wall, from its lowest thread to its top (aimOff stops 0.35 short
+      // of the top it's given), not at the floor she stands on, which is under her feet as she looks at it.
+      const web = aim ? this.messLayer.webAt(mess) : null;
+      if (web) {
+        this.webAim.set(web.top.x, Math.max(0, web.top.y - web.drop) - 0.1, web.top.z);
+        consider({ kind: "mess", id: mess.id }, nearest, height, range, this.webAim, web.top.y + 0.35);
+      } else consider({ kind: "mess", id: mess.id }, nearest, height, range);
     }
     consider({ kind: "sign" }, SIGN_SPOT, SIGN_ARROW_HEIGHT, STATION_RANGE);
     consider({ kind: "bed" }, BED_SPOT, BED_ARROW_HEIGHT, BED_RANGE);
@@ -2085,7 +2280,8 @@ export class Game {
     consider({ kind: "book" }, JOURNAL_SPOT, JOURNAL_ARROW_HEIGHT, JOURNAL_RANGE);
     consider({ kind: "bath" }, BATH_SPOT, STATION_ARROW_HEIGHT, BATH_RANGE);
     consider({ kind: "closet" }, CLOSET_SPOT, STATION_ARROW_HEIGHT, CLOSET_RANGE);
-    consider({ kind: "street", place: "out", label: "" }, FRONT_DOOR_SPOT, STATION_ARROW_HEIGHT, FRONT_DOOR_RANGE);
+    // The front door she just walks through when she may go out (threshold.ts); when she can't, it says why.
+    if (!this.mayGoOut) consider({ kind: "street", place: "out", label: "" }, FRONT_DOOR_SPOT, STATION_ARROW_HEIGHT, FRONT_DOOR_RANGE);
     // Her side work, where it happens rather than only in Settings: up on the bar during service, and the rooms let
     // from the foot of the stairs at last call.
     if (this.tavern.canDance) consider({ kind: "street", place: "dance", label: "Dance on the bar (18+, once a night)" }, BAR_DANCE_SPOT, STATION_ARROW_HEIGHT, BAR_DANCE_RANGE);
@@ -2098,16 +2294,57 @@ export class Game {
     return best;
   }
 
-  /** Opens the front door for anyone walking up to it, and shuts it once they're through. */
+  /**
+   * Opens the front door for anyone walking up to it, and shuts it once they're through: her too, coming in at any
+   * time, or going out when she may (mayGoOut). While it's shut, or she may not go out, its gap is blocked for her.
+   */
   private updateFrontDoor(dt: number): void {
     const near = ({ x, z }: Vec2) => Math.hypot(x - FRONT_DOORWAY.x, z - FRONT_DOORWAY.z) < FRONT_DOOR_REACH;
+    const her = this.siblings[this.active].position;
+    const hers = this.screen === "play" && !this.questMap && near(her) && (this.outdoors || this.mayGoOut);
     const wanted =
+      hers ||
       (this.visitor !== null && this.visitorWalking && near(this.visitor.group.position)) ||
       [...this.actors.values()].some((actor) => actor.walking && near(actor.group.position)) ||
       this.comingDown.some((walker) => near(walker.group.position));
     const step = dt / FRONT_DOOR_SWING_SECONDS;
+    const was = this.frontDoorOpen;
     this.frontDoorOpen = MathUtils.clamp(this.frontDoorOpen + (wanted ? step : -step), 0, 1);
     this.frontDoorHinge.rotation.y = FRONT_DOOR_OPEN_ANGLE * MathUtils.smoothstep(this.frontDoorOpen, 0, 1);
+    // Heard when it's her at the door, as going out and coming in always were.
+    if (hers && was === 0 && this.frontDoorOpen > 0) this.audio.play("doorOpen");
+    if (!wanted && was > 0 && this.frontDoorOpen === 0 && near(her)) this.audio.play("doorClose");
+
+    // Its gap stands in her way while it's mostly shut, or while it's open for someone else and she may not go out.
+    const blocked = this.frontDoorOpen < FRONT_DOOR_PASSABLE || (!this.outdoors && !this.mayGoOut);
+    const block = blocked ? FRONT_DOOR_BLOCK : null;
+    if (block !== this.frontDoorBlock) {
+      const { colliders } = this.world;
+      if (this.frontDoorBlock) {
+        const index = colliders.indexOf(this.frontDoorBlock);
+        if (index >= 0) colliders.splice(index, 1);
+      }
+      if (block && this.colliderZone !== null) colliders.push(block);
+      this.frontDoorBlock = block;
+    }
+    // At the shut door when she may not go out, the reason, once (the prompt shows it too, while she faces the door).
+    const atDoor = !this.outdoors && Math.hypot(her.x - FRONT_DOOR.x, her.z - FRONT_DOOR.innerZ) < FRONT_DOOR_TELL_RANGE;
+    if (atDoor && this.screen === "play" && !this.mayGoOut && !this.toldAtDoor) {
+      const why = this.goingOutPrompt();
+      if (why && !why.actionable) this.log.add(`${why.label}.`);
+      this.toldAtDoor = true;
+    }
+    if (Math.hypot(her.x - FRONT_DOOR.x, her.z - FRONT_DOOR.innerZ) > FRONT_DOOR_REACH + 0.5) this.toldAtDoor = false;
+  }
+
+  /** What the front door says to her going out (tavern.ts: by day once the place is clean; not in the evening). */
+  private goingOutPrompt(): Prompt | null {
+    return this.tavern.prompt(this.active, { kind: "street", place: "out", label: "" });
+  }
+
+  /** Whether she may go out of the front door now: the same rules as when it was a button (goingOutPrompt). */
+  private get mayGoOut(): boolean {
+    return this.goingOutPrompt()?.actionable === true;
   }
 
   /** Swings the bedroom door towards open or shut, and moves what it blocks to match. `dt` of Infinity snaps it. */
@@ -2139,6 +2376,16 @@ export class Game {
     }
     this.upstairsBlock = this.upstairs.blockers;
     if (!this.outdoors) colliders.push(...this.upstairsBlock);
+  }
+
+  /**
+   * Whether she's free to jump: not acting something out or going under, not mid-talk or at a job held with E
+   * (holdwork.ts), and not on the stairs, where her feet follow the treads (followStairs) and a jump would leave them.
+   */
+  private canJump(player: Sibling): boolean {
+    if (player.acted || this.faintLeft > 0 || this.liveTalk.open || this.holdWork.current || this.phone.up || this.live) return false;
+    const { position } = player;
+    return this.outdoors || isUpstairs(position) || floorHeightAt(position.x, position.z) <= 0.01;
   }
 
   /** Keeps her feet on the stairs as she climbs, and takes her up or down when she reaches the top. True as it fades. */
@@ -2277,6 +2524,13 @@ export class Game {
 
   private setPrompt(text: string): void {
     if (this.promptEl.textContent !== text) this.promptEl.textContent = text;
+  }
+
+  /** How far a job held with E has filled (holdwork.ts), 0 to 1, or null: the ring round the dot and the prompt's bar. */
+  private showHold(progress: number | null): void {
+    this.holdRing.show(progress);
+    this.promptEl.classList.toggle("holding", progress !== null);
+    if (progress !== null) this.promptEl.style.setProperty("--hold", progress.toFixed(2));
   }
 
   private updateLog(dt: number): void {
@@ -2815,8 +3069,9 @@ export class Game {
       this.useQuestSpot(place.slice(6));
       return;
     }
-    if (place === "out") {
-      this.goOutside();
+    // Her front door is walked through now (threshold.ts, updateThreshold); nothing to do on E.
+    if (place === "out" || place === "home") {
+      this.clearTarget();
       return;
     }
     if (place === "redbook") {
@@ -2842,10 +3097,6 @@ export class Game {
     }
     if (place.startsWith("folk:")) {
       this.streetTalk?.talkTo(Number(place.slice(5)), this.townFacts());
-      return;
-    }
-    if (place === "home") {
-      this.goInside();
       return;
     }
     if (place === "market") {
@@ -3312,56 +3563,48 @@ export class Game {
     });
   }
 
-  /** Out of the front door onto the high street, for the rest of the day. */
+  /**
+   * She's stepped out of the front door into her yard (updateThreshold): the town takes over from the room, live, with
+   * no fade. Where she stands and which walls count are the threshold's business.
+   */
   private goOutside(): void {
     this.clearTarget();
-    this.audio.play("doorOpen");
-    this.fadeTo(() => {
-      this.outdoors = true;
-      if (!this.townsfolk) {
-        const { activities, doors, colliders, walkable } = this.street;
-        this.townsfolk = new Townsfolk(activities, doors, colliders, walkable, (index) => this.townBody(index));
-        this.townLayer.add(this.townsfolk.group);
-        const chatPairs = activities.flatMap((a, i) => (a.pair !== undefined && i < a.pair ? [[i, a.pair] as const] : []));
-        this.streetTalk = new StreetTalk(townPerson, chatPairs, (thought) => this.log.add(thought));
-        this.streetTalk.onHeat = (moment) => this.applyHeat(moment);
-        // What's done with a word (a photo, a yes, a hand) counts for something (beingseen.ts).
-        this.streetTalk.onAct = (_index, act, answer) => {
-          // Under the Free use law her no still counts (TOWN_DAY.md 6.3), and costs her with the devotees.
-          if (act === "proposition" && answer === "no" && this.tavern.lawEffects.freeUse > 0) {
-            this.tavern.refusedUnderFreeUse();
-            this.log.add("(The devotees by the well tut. Under your own law, a no costs you a little.)");
-          }
-          const effect = actEffect(act, answer, this.seenFacts(), this.tavern.random());
-          if (effect) this.applySeen(effect);
-        };
-      }
-      this.streetReminders = this.clock.hour >= STREET_REMIND_HOUR ? 1 : 0;
-      // The street's walls take the room's place until she comes back in.
-      const { colliders } = this.world;
-      colliders.length = 0;
-      colliders.push(...this.street.colliders);
-      const player = this.siblings[this.active];
-      player.position.setX(this.street.spawn.x).setZ(this.street.spawn.z);
-      player.face(this.street.spawnHeading);
-      this.screen = "play";
-      this.log.add(`Out on Tarven's high street. It's ${formatHour(this.clock.hour)}: be back to turn the sign to Open by five.`);
-      // Out before noon still wearing last night: the walk of shame (beingseen.ts).
-      const shame = walkOfShame(this.seenFacts(), this.tavern.random());
-      if (shame) {
-        this.applySeen(shame.effect);
-        this.openPanel(shame.title, [...shame.lines], [
-          {
-            label: "Keep walking",
-            onPick: () => {
-              this.closePanel();
-              this.screen = "play";
-            },
+    this.outdoors = true;
+    if (!this.townsfolk) {
+      const { activities, doors, colliders, walkable } = this.street;
+      this.townsfolk = new Townsfolk(activities, doors, colliders, walkable, (index) => this.townBody(index));
+      this.townLayer.add(this.townsfolk.group);
+      const chatPairs = activities.flatMap((a, i) => (a.pair !== undefined && i < a.pair ? [[i, a.pair] as const] : []));
+      this.streetTalk = new StreetTalk(townPerson, chatPairs, (thought) => this.log.add(thought));
+      this.streetTalk.onHeat = (moment) => this.applyHeat(moment);
+      // What's done with a word (a photo, a yes, a hand) counts for something (beingseen.ts).
+      this.streetTalk.onAct = (_index, act, answer) => {
+        // Under the Free use law her no still counts (TOWN_DAY.md 6.3), and costs her with the devotees.
+        if (act === "proposition" && answer === "no" && this.tavern.lawEffects.freeUse > 0) {
+          this.tavern.refusedUnderFreeUse();
+          this.log.add("(The devotees by the well tut. Under your own law, a no costs you a little.)");
+        }
+        const effect = actEffect(act, answer, this.seenFacts(), this.tavern.random());
+        if (effect) this.applySeen(effect);
+      };
+    }
+    this.streetReminders = this.clock.hour >= STREET_REMIND_HOUR ? 1 : 0;
+    this.log.add(`Out on Tarven's high street. It's ${formatHour(this.clock.hour)}: be back to turn the sign to Open by five.`);
+    // Out before noon still wearing last night: the walk of shame (beingseen.ts).
+    const shame = walkOfShame(this.seenFacts(), this.tavern.random());
+    if (shame) {
+      this.applySeen(shame.effect);
+      this.openPanel(shame.title, [...shame.lines], [
+        {
+          label: "Keep walking",
+          onPick: () => {
+            this.closePanel();
+            this.screen = "play";
           },
-        ]);
-      }
-      this.seenCheck = 2;
-    });
+        },
+      ]);
+    }
+    this.seenCheck = 2;
   }
 
   /** What the street sees of her, for beingseen.ts: her stage, what she's out in, last night on her, the hour. */
@@ -3387,19 +3630,59 @@ export class Game {
     if (effect.line) this.log.add(effect.line);
   }
 
-  /** Back in through the front door, standing just inside it. */
+  /** She's stepped back in through the front door (updateThreshold): the room takes over from the town. */
   private goInside(): void {
     this.clearTarget();
-    this.audio.play("doorClose");
     this.streetTalk?.clear();
-    this.fadeTo(() => {
-      this.nav = this.applyPlan();
-      const player = this.siblings[this.active];
-      const clear = resolveCircle(BACK_INSIDE, SIBLING_RADIUS, this.world.colliders, 8);
-      player.position.setX(clear.x).setZ(clear.z);
-      player.face(Math.PI);
-      this.screen = "play";
-    });
+    this.outdoors = false;
+  }
+
+  /**
+   * The front doorway, live (threshold.ts): which side of it she's on (in or out, as she steps through), whose walls
+   * count (both near it), whether the street is drawn, and the ceiling kept up for the street to see in by.
+   */
+  private updateThreshold(dt: number): void {
+    const her = this.siblings[this.active].position;
+    // On a quest's map none of this is about her: the map has its own walls, and the town isn't drawn.
+    if (this.questMap) {
+      this.colliderZone = null;
+      this.showStreet(false);
+      holdCloseView(false);
+      return;
+    }
+    if (this.screen === "play") {
+      const side = sideOf(her.z, this.outdoors ? "outside" : "inside");
+      if (side === "outside" && !this.outdoors) this.goOutside();
+      else if (side === "inside" && this.outdoors) this.goInside();
+    }
+    const zone = zoneOf(her, this.outdoors ? "outside" : "inside", this.colliderZone);
+    if (zone !== this.colliderZone) {
+      const { colliders } = this.world;
+      colliders.length = 0;
+      if (zone !== "outside") colliders.push(...this.roomColliders());
+      if (zone !== "inside") colliders.push(...this.street.colliders);
+      if (this.frontDoorBlock) colliders.push(this.frontDoorBlock);
+      this.colliderZone = zone;
+    }
+    // Drawn while she's out, while the door's open (it can be seen through it), or while the camera has followed her
+    // out of it; never from upstairs, far off east, door open or not. And from the taproom in third or first person
+    // while the camera has the window or the door's glass in view (threshold.ts streetSeenThroughGlass): not from the
+    // top-down view, which would see the street over the walls, nor from rooms the walls hide it from.
+    const cameraOut = this.camera.position.z < FRONT_DOOR.outerZ;
+    const byTheDoor = Math.hypot(her.x - FRONT_DOOR.x, her.z - FRONT_DOOR.innerZ) < STREET_SEEN_FROM;
+    const throughGlass = !this.outdoors && closeViewShown() && streetSeenThroughGlass(this.camera);
+    this.showStreet(this.outdoors || cameraOut || (this.frontDoorOpen > 0 && byTheDoor) || throughGlass);
+    // Outside by the door, the taproom's ceiling stays up so the doorway doesn't show the sky.
+    holdCloseView(this.outdoors && zone === "door");
+    // Seen through the door from inside, the town carries on rather than standing frozen.
+    if (!this.outdoors && this.streetShown && this.screen === "play") this.townsfolk?.update(dt);
+  }
+
+  /** Draws the street and its people, or doesn't. */
+  private showStreet(on: boolean): void {
+    this.streetShown = on;
+    this.street.root.visible = on;
+    if (this.townsfolk) this.townsfolk.group.visible = on;
   }
 
   /** Out in the street, a nudge at four and at five that the tavern needs opening. */
@@ -3530,6 +3813,8 @@ export class Game {
 
   /** Hides the prompt, arrow and outline while the player can't act. */
   clearTarget(): void {
+    this.holdWork.cancel();
+    this.showHold(null);
     this.setPrompt("");
     this.targetArrow.show(null);
     this.highlight(null);
@@ -3622,8 +3907,14 @@ export class Game {
 
   private showTalk(lines = this.tavern.talkLines): void {
     this.clearTarget();
-    this.screen = "talk";
-    this.dialogue.start(lines, this.tavern.talkChoices, (index) => this.pickTalk(index));
+    const choices = this.tavern.talkChoices;
+    if (this.talkPlaysLive(choices)) this.showLiveTalk(lines, choices);
+    else {
+      // A talk on the floor that's turned into something staged (a dare, a touch) hands over to the talk screen here.
+      this.liveTalk.close();
+      this.screen = "talk";
+      this.dialogue.start(lines, choices, (index) => this.pickTalk(index));
+    }
     // An impulsive guest's touch has already landed as the talk opens: play it out now.
     this.showTouch();
     for (const line of lines) {
@@ -3631,6 +3922,94 @@ export class Game {
       this.narrator.note(line.speaker ? `${line.speaker} says: ${line.text}` : line.text);
     }
     this.updateForceUI();
+  }
+
+  /**
+   * Whether the talk open now plays out on the floor (livetalk.ts talkIsLive), from how the tavern and the screen
+   * stand: once a talk is on the talk screen it stays there, and a brawl's reach, a staged shot or the street never
+   * play live.
+   */
+  private talkPlaysLive(choices: readonly TalkChoice[]): boolean {
+    const { tavern } = this;
+    const staged =
+      this.dialogue.open || this.brawlReachOpen || this.screen !== "play" || this.staging || this.closeup !== null || this.outdoors || tavern.fight !== null;
+    return talkIsLive({ kind: tavern.talkKind, choices, dare: tavern.talkDare, staged });
+  }
+
+  /** Plays a talk's lines on the floor; on its first lines the camera eases round to the guest if they're off to one side. */
+  private showLiveTalk(lines: TalkLine[], choices: TalkChoice[]): void {
+    const first = !this.liveTalk.open;
+    if (first) this.talkSpeaker = null;
+    const guestId = lines.find((line) => line.guestId !== undefined)?.guestId ?? this.tavern.talkGuests[0]?.id ?? null;
+    this.liveTalk.start(lines, choices, { guestId, you: this.tavern.name || "You", onChoose: (index) => this.pickTalk(index) });
+    if (!first) return;
+    this.liveTalk.from = this.talkGuestDistance() ?? 0;
+    const actor = guestId === null ? undefined : this.actors.get(guestId);
+    if (actor) this.viewMode?.turnToward(actor.group.position, TURN_SECONDS, TURN_MIN_ANGLE);
+  }
+
+  /** How far she is from the nearest guest in the talk (any of a party), across the floor; null if they've all gone. */
+  private talkGuestDistance(): number | null {
+    const her = this.player.position;
+    let nearest: number | null = null;
+    for (const guest of this.tavern.talkGuests) {
+      const at = this.actors.get(guest.id)?.group.position;
+      if (!at) continue;
+      const distance = Math.hypot(at.x - her.x, at.z - her.z);
+      nearest = nearest === null ? distance : Math.min(nearest, distance);
+    }
+    return nearest;
+  }
+
+  /**
+   * A talk on the floor (livetalk.ts), before the room's own update. E, Space, Enter and the number keys are the
+   * talk's while it's open, used up here so the same press doesn't also serve or use what the dot is on. Walking off
+   * (WALK_AWAY), the guests going, or Esc leave it as the talk screen's last answer does. Returns true if the screen
+   * has left play (an answer led to a dare or a touch, handed to the talk screen), so the room waits a frame.
+   */
+  private updateLiveTalk(dt: number): boolean {
+    const { input, liveTalk } = this;
+    const digits = Array.from({ length: 9 }, (_, i) => `Digit${i + 1}`);
+    const digit = digits.findIndex((code) => input.pressed(code));
+    const confirm = input.pressed("KeyE") || input.pressed("Enter");
+    const advance = confirm || input.pressed("Space");
+    input.consume("KeyE", "Space", "Enter", ...digits);
+    if (liveTalk.takeLockLoss()) this.leaveTalk();
+    else if (liveTalk.choosing) {
+      if (digit >= 0) liveTalk.choose(digit);
+      else if (confirm) liveTalk.confirm();
+    } else if (advance) liveTalk.advance();
+    if (this.screen !== "play") return true;
+    if (!liveTalk.open) return false;
+    liveTalk.update(dt);
+    const distance = this.talkGuestDistance();
+    if (distance === null || walkedAway(distance, liveTalk.from)) {
+      this.leaveTalk();
+      return this.screen !== "play";
+    }
+    this.faceTalker(dt);
+    return false;
+  }
+
+  /** Standing still in a talk on the floor, she turns to whoever's speaking (or the guest she's talking to). */
+  /** Who she last turned to in a talk on the floor (faceTalker); null at the start of each talk. */
+  private talkSpeaker: number | null = null;
+
+  private faceTalker(dt: number): void {
+    const { input } = this;
+    if (input.up || input.down || input.left || input.right) return;
+    const id = this.liveTalk.speakerId;
+    const at = id === null ? undefined : this.actors.get(id)?.group.position;
+    if (!at) return;
+    // A new speaker (another of a party, maybe behind the camera): the camera comes round to them too, so she keeps
+    // her back to it rather than turning to face it with the camera at her chest.
+    if (id !== this.talkSpeaker) {
+      if (this.talkSpeaker !== null) this.viewMode?.turnToward(at, TURN_SECONDS, TURN_MIN_ANGLE);
+      this.talkSpeaker = id;
+    }
+    const player = this.player;
+    const want = yawToward(player.position.x, player.position.z, at.x, at.z);
+    player.face(player.facing + yawOff(player.facing, want) * (1 - Math.exp(-FACE_RATE * dt)));
   }
 
   private updateForceUI(): void {
@@ -3996,6 +4375,7 @@ export class Game {
     this.pendingAdult ??= tavern.takeAdultScene();
     if (!tavern.inConversation) {
       this.dialogue.close();
+      this.liveTalk.close();
       this.screen = "play";
       document.getElementById("touch-force")?.classList.remove("visible", "high", "extreme", "fast");
       // A reach mid-brawl, answered: back to the fight (or how it ended).
@@ -4025,9 +4405,12 @@ export class Game {
     this.showTalk(tavern.talkReplyLines);
   }
 
-  /** Esc, or the last choice: get back to work. */
+  /** Esc, or the last choice: get back to work. Out on the floor, walking off from them does the same (updateLiveTalk). */
   private leaveTalk(): void {
-    if (this.dialogue.open) this.pickTalk(this.tavern.talkChoices.length - 1);
+    if (!this.dialogue.open && !this.liveTalk.open) return;
+    // Out on the floor, the pointer coming free with the same Esc isn't taken as leaving a second time.
+    if (this.liveTalk.open) this.liveTalk.noteLeave();
+    this.pickTalk(this.tavern.talkChoices.length - 1);
   }
 
   private updateTalk(dt: number): void {
@@ -4486,9 +4869,23 @@ export class Game {
       }
     }
     const strideBefore = player.strideAngle;
-    if (player.acted) player.rest(dt);
-    else if (player.move(dt, input, this.world.colliders, tavern.drunk, this.moveView)) tavern.stumble(this.active);
-    if (footfalls(strideBefore, player.strideAngle) > 0) this.audio.play("step", input.run ? RUNNING_STEP_LOUDNESS : 1);
+    // Space jumps: straight up from standing, a forward leap on the move (player.ts, jump.ts). A talk on the floor
+    // takes Space first (updateLiveTalk), so it never reaches here while one's open.
+    if (input.pressed("Space") && this.canJump(player)) player.jump();
+    // In a scene in the room (livescene.ts) she's held in its pose where it stood her.
+    if (player.acted || this.live?.her === player) player.rest(dt);
+    // With her phone up she walks, never runs (phone.ts strolling).
+    else if (player.move(dt, this.phone.up ? strolling(input) : input, this.world.colliders, tavern.drunk, this.moveView)) tavern.stumble(this.active);
+    const jumped = player.jumpEvent;
+    if (jumped === "takeoff") {
+      this.audio.play("step", JUMP_PUSH_LOUDNESS);
+      this.audio.play("cloth", JUMP_RUSTLE_LOUDNESS);
+    } else if (jumped === "land") {
+      this.audio.play("step", player.sprintAmount > 0.5 ? SPRINT_LANDING_LOUDNESS : LANDING_LOUDNESS);
+    } else if (!player.jumping && footfalls(strideBefore, player.strideAngle) > 0) {
+      const loudness = player.sprintAmount > 0.5 ? SPRINTING_STEP_LOUDNESS : input.run ? RUNNING_STEP_LOUDNESS : 1;
+      this.audio.play("step", loudness);
+    }
     if (this.followStairs(player, dt)) return;
 
     // O steps the sister's walk through its five styles, whoever is being played.
@@ -4509,6 +4906,17 @@ export class Game {
     // K and L act out putting a piece back on and passing out, to check the animations, in development only.
     if (import.meta.env.DEV && input.pressed("KeyK")) player.act("dress");
     if (import.meta.env.DEV && input.pressed("KeyL")) player.act(player.acted?.kind === "faint" ? null : "faint");
+    // In a scene in the room, W (or Up) speeds it up and S (or Down) slows it down (livescene.ts, scenerhythm.ts).
+    if (this.live?.scene.info.active) {
+      const step = input.pressed("KeyW") || input.pressed("ArrowUp") ? 1 : input.pressed("KeyS") || input.pressed("ArrowDown") ? -1 : 0;
+      if (step) this.notice(`Pace: ${PACE_NAMES[this.live.scene.stepPace(step)]}`);
+    }
+    // With a scene playing in the room, [ steps to the next pose (the scene pose tester's), in development only.
+    if (import.meta.env.DEV && input.pressed("BracketLeft") && this.live) {
+      const next = SCENE_POSE_LIST[(SCENE_POSE_LIST.indexOf(this.live.scene.scene) + 1) % SCENE_POSE_LIST.length];
+      this.testScenePose(next, this.live.guest, this.live.joins);
+      input.consume("BracketLeft");
+    }
     // [ plays the cut-in tester's last cut-in again, and \ takes the panel down, in development only.
     if (import.meta.env.DEV && input.pressed("BracketLeft") && this.testedCut) {
       const { kind, guest } = this.testedCut;
@@ -4516,11 +4924,8 @@ export class Game {
     }
     if (import.meta.env.DEV && input.pressed("Backslash")) {
       this.touchComic.clear();
-      if (this.scenePoseShown) {
-        this.scenePoseShown = false;
-        this.battleView.hide();
-        this.battleShown = "";
-      }
+      // ...and ends a scene playing in the room, easing them out of it.
+      this.live?.scene.stop();
     }
 
     // P opens the sex fight test panel, in development only.
@@ -4569,13 +4974,20 @@ export class Game {
         .slice(0, MAX_PUSHERS - 1);
       this.street.grass.update(this.time, [{ x: her.x, z: her.z }, ...near]);
     }
-    const found = this.findTarget();
-    if (found && found.prompt.actionable && input.pressed("KeyE") && found.target.kind === "bed" && (tavern.restless || tavern.duelOffer())) {
+    // Her phone up, E and the dot are the phone's: nothing in the room is hers to use till she puts it away.
+    const found = this.phone.up ? null : this.findTarget();
+    // A job held with E (holdwork.ts: pouring, ladling, scrubbing) is done once the hold fills, not on the press; let
+    // go or aim off it first and nothing's done. Everything else happens as E goes down.
+    const holding = found?.prompt.actionable && found.prompt.hold ? { key: `${targetKey(found.target)}|${found.prompt.label}`, hold: found.prompt.hold } : null;
+    const holdStep = this.holdWork.update(dt, holding, input.isDown("KeyE"), input.pressed("KeyE"));
+    if (holdStep === "start" && holding) this.audio.play(HOLD_SOUNDS[holding.hold.work]);
+    const use = Boolean(found?.prompt.actionable) && (found?.prompt.hold ? holdStep === "done" : input.pressed("KeyE"));
+    if (found && use && found.target.kind === "bed" && (tavern.restless || tavern.duelOffer())) {
       this.clearTarget();
       showBedChoice(this);
       return;
     }
-    if (found && found.prompt.actionable && input.pressed("KeyE")) {
+    if (found && use) {
       tavern.interact(this.active, found.target);
       if (tavern.inConversation) {
         this.showTalk();
@@ -4626,9 +5038,10 @@ export class Game {
       return;
     }
 
-    const refreshed = this.findTarget();
+    const refreshed = this.phone.up ? null : this.findTarget();
+    this.showHold(this.holdWork.progress);
     if (refreshed?.prompt.actionable) {
-      this.setPrompt(`E: ${refreshed.prompt.label}`);
+      this.setPrompt(holdPrompt(refreshed.prompt.label, refreshed.prompt.hold, this.holdWork.progress));
       this.targetArrow.show("arrow");
       this.targetArrow.sprite.position.set(refreshed.at.x, refreshed.height, refreshed.at.z);
       this.highlight(refreshed.target);
@@ -4653,15 +5066,25 @@ export class Game {
         speakers.push(...this.streetTalk.speakers(this.townsfolk.people(), this.siblings[this.active].position));
       }
     } else if (this.screen === "play") {
+      // A guest talking to her on the floor (livetalk.ts): their line goes over their head, in place of table chatter.
+      const live = this.liveTalk.bubble();
       for (const [id, actor] of this.actors) {
-        const said = this.chatter.saying(id);
+        const said = live?.guestId === id ? live.said : this.chatter.saying(id);
         if (!said) continue;
         const hushed = said.aboutYou && actor.group.position.distanceTo(this.focus) > OVERHEAR_RANGE;
         speakers.push({ id, said, at: actor.speechAnchor(new Vector3()), hushed });
       }
     }
+    this.liveTalk.show(this.screen === "play");
     this.camera.updateMatrixWorld();
     this.speech.render(speakers, this.camera);
+    // Reading the room from her level: only while she walks the tavern floor, not staged, building or out of doors.
+    const floor = this.screen === "play" && !this.staging && !this.outdoors && !this.closeup && !this.buildFocus && !this.onQuestMap;
+    const { tavern } = this;
+    this.guestIcons.render(floor, tavern.guests, tavern.trouble, this.actors, this.camera, (g) => ({
+      name: tavern.nameOf(g),
+      table: tavern.tableOf(g.seat),
+    }));
   }
 
   /**
@@ -4720,45 +5143,174 @@ export class Game {
   }
 
   /**
-   * Dev only: shows one sex-scene pose in the big picture, in the game's own camera and look, with a man of `guest`'s
-   * kind as the lead and (with `joins`) one at every slot the pose has. She's shown bare, as in the scenes. The \ key
-   * takes it down. The dev panel's scene pose tester.
+   * A scene playing live in the room (livescene.ts), with what the game made for it: the sibling it holds (her), the
+   * bodies made up to be in it with her (removed when it's over), where she stood before it, the top her hands pull
+   * and her skirt's lift for the pose, and the tester's company (its guest kind, and whether joins are in). Null with
+   * none playing.
+   */
+  private live: {
+    scene: LiveScene;
+    her: Sibling;
+    herIndex: number;
+    spawned: Walker[];
+    from: { x: number; y: number; z: number; heading: number };
+    guest: GuestKind;
+    joins: boolean;
+  } | null = null;
+
+  /**
+   * The scene playing in the room right now, for other features (the phone camera, watchers): its kind, pose, anchor
+   * and who's in it (livescene.ts LiveSceneInfo). Null with none. `active` goes false while it eases out.
+   */
+  get liveScene(): LiveSceneInfo | null {
+    return this.live?.scene.info ?? null;
+  }
+
+  /**
+   * Dev only: plays one sex-scene pose live in the taproom (LIVE_PLAN.md, S0): her and a man of `guest`'s kind (a
+   * guest body made as the guests' are, dressed as they come) and, with `joins`, one at every slot the pose has, posed
+   * on their own models at a spot found in the room (stagespot.ts: the open floor round her, the nearest table, a
+   * wall), the camera on an orbit round them (the mouse turns it, the wheel zooms, V looks out of her eyes). The room
+   * goes on round them. [ steps to the next pose, \ eases them out of it. The dev panel's scene pose tester.
+   *
+   * Her clothes stay on her, acted out where they can move (her top pulled off her breasts for a pose at them, her
+   * skirt held up for one at her behind or between her legs); what can't move yet (leggings, the painted underwear,
+   * his clothes) stays on: nothing vanishes.
    */
   testScenePose(scene: ScenePoseName, guest: GuestKind, joins: boolean): void {
     const index = BODY_NAMES.indexOf("Female");
-    const body = this.siblings[index]?.root.getObjectByName("Female");
-    if (!body) return;
-    // Her clothes and jewellery hidden just while the picture copies her, then put back; her band and smallclothes
-    // (painted on her) and tights over her groin taken off for it too, as a cut-in does (playComic).
-    const { tavern } = this;
-    const dresser = this.dressers[index];
-    const mine = index === this.active;
-    const was = mine ? tavern.shownPieces : [];
-    const off = cutInPieces("Female", mine ? tavern.playerOutfit : undefined, mine ? tavern.playerLegwear : undefined, mine ? tavern.playerUnder : undefined, was);
-    if (off.length) dresser.setStripped([...was, ...off]);
-    const hidden: Object3D[] = [];
-    body.traverse((o) => {
-      if (/_Cloth|_Jewel/.test(o.name) && o.visible) {
-        o.visible = false;
-        hidden.push(o);
-      }
-    });
-    this.battleShown = "";
-    // Afresh each time, so the same pose shown again is set down and framed again.
-    this.battleView.setCast(null, []);
-    this.battleView.show(body, "Female", "duel", `Scene: ${scene}`);
-    for (const o of hidden) o.visible = true;
-    if (off.length) dresser.setStripped(was);
-    // Barefoot, as KP draws her in its sex scenes.
-    this.battleView.bareFeet();
-    const man = (spot: CastMember["spot"]): CastMember => ({ key: `test:${String(spot)}`, body: this.duelPartnerBody(guest, false).root, name: "Male", spot });
-    const spots = joins ? (SCENE_JOINS[scene] ?? []).map((_, i) => man(i)) : [];
-    this.battleView.setCast(scene, [man("lead"), ...spots]);
-    this.scenePoseShown = true;
+    const her = this.siblings[index];
+    if (!her) return;
+    const kind = this.stageKindFor(scene, her);
+    const live = this.live;
+    const needs = stageNeeds(SCENE_POSES[scene], joins ? SCENE_JOINS[scene] : []);
+    // The same company, at a spot that does for the new pose (out on the floor, room for it there): just the new
+    // pose, blended into.
+    const fits = (anchor: StageAnchor) => anchor.kind !== "floor" || feetClear(anchor, needs.feet, this.world.colliders);
+    if (live && live.scene.info.active && live.guest === guest && live.joins === joins && live.scene.kind === kind && fits(live.scene.anchor)) {
+      live.scene.setScene(scene);
+      this.aimLiveCamera();
+      return;
+    }
+    if (live) this.endLiveScene();
+    const spot = { x: her.position.x, z: her.position.z, facing: her.facing };
+    const anchor = findStageSpot(kind, spot, this.stageRoom(), needs) ?? findStageSpot("floor", spot, this.stageRoom(), needs);
+    if (!anchor) {
+      this.notice(`No room here for "${scene}": try further out on the floor.`);
+      return;
+    }
+    const from = { x: her.position.x, y: her.position.y, z: her.position.z, heading: her.facing };
+    const spawned: Walker[] = [];
+    const man = (role: "lead" | "join", slot: number | null): LiveCastMember => {
+      // Each one a different man of the kind, as the guests are (their look).
+      const walker = new Walker(this.makeGuestBody(guest, false, 3 + spawned.length * 4));
+      this.guestLayer.add(walker.group);
+      spawned.push(walker);
+      return {
+        role, slot, name: "Male", root: walker.group, body: walker.body.root, guestId: null,
+        stage: (staged) => walker.body.setStaged(staged),
+        standAt: (x, y, z, yaw) => walker.standAt(x, y, z, yaw),
+        tick: (dt) => walker.settle(dt),
+      };
+    };
+    const herBody = her.root.getObjectByName("Female");
+    if (!herBody) return;
+    const cast: LiveCastMember[] = [
+      {
+        role: "her", slot: null, name: "Female", root: her.root, body: herBody, guestId: null, from,
+        // Her skirt held up for the pose, if she has one on (Body.setStaged's lift).
+        stage: (staged) => her.setStaged(staged && { ...staged, lift: this.liveSkirtLift(this.live?.scene.scene ?? scene) }),
+        standAt: (x, y, z, yaw) => {
+          her.position.set(x, y, z);
+          her.face(yaw);
+        },
+        // Only the one being played is posed by the room (updatePlay); the other is posed here.
+        tick: index === this.active ? undefined : (dt) => her.rest(dt),
+      },
+      man("lead", null),
+      ...(joins ? (SCENE_JOINS[scene] ?? []).map((_, i) => man("join", i)) : []),
+    ];
+    this.live = { scene: new LiveScene(kind, anchor, scene, cast), her, herIndex: index, spawned, from, guest, joins };
+    this.aimLiveCamera();
   }
 
-  /** Whether the dev scene pose tester has a pose up (\ takes it down). */
-  private scenePoseShown = false;
+  /** Where a pose plays: at a table, against a wall, on her bed when she's in her room, or out on the floor. */
+  private stageKindFor(scene: ScenePoseName, her: Sibling): StageKind {
+    const pose = SCENE_POSES[scene];
+    if (pose.table) return "table";
+    if (pose.props?.some((p) => p.kind === "wall" || p.kind === "post")) return "wall";
+    const lying = pose.her.place.pitch !== 0 || pose.her.body.drop > 0.3;
+    if (lying && her.position.x > BEDROOM_FROM_X && !isUpstairs(her.position)) return "upstairs";
+    return "floor";
+  }
+
+  /** The room as the scene spot finder sees it (stagespot.ts): its colliders, its tables, the bar's counter, her bed. */
+  private stageRoom(): StageRoom {
+    const tables = this.plan.layout.furniture.flatMap((item, i) =>
+      item.kind === "longTable" || item.kind === "roundTable" ? [{ name: `Table ${i}`, rect: footprint(item), top: TABLE_HEIGHT }] : [],
+    );
+    const bedPiece = this.world.pieces.get(BED_NAME);
+    const box = bedPiece ? new Box3().setFromObject(bedPiece) : null;
+    return {
+      colliders: this.world.colliders,
+      tables,
+      bar: { rect: BAR, front: { x: 0, z: 1 }, top: BAR_HEIGHT },
+      bed: box ? { rect: { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z }, top: BED_TOP } : null,
+    };
+  }
+
+  /** Swings the camera round onto the scene's pose, from its own view (viewmode.ts orbitAround). */
+  private aimLiveCamera(): void {
+    const live = this.live;
+    if (!live || !this.viewMode) return;
+    const aspect = typeof window === "undefined" ? 16 / 9 : window.innerWidth / Math.max(1, window.innerHeight);
+    this.viewMode.orbitAround(live.scene.orbitFocus(LIVE_SCENE_FOV, aspect));
+  }
+
+  /**
+   * Her skirt held up for a pose, at the front for one between her legs, at the back for one at her behind (as her
+   * hands hold it in a show: player.ts frontLift, backLift). Only a skirt lifts; anything else stays as it is.
+   */
+  private liveSkirtLift(scene: ScenePoseName): { front: number; back: number } | undefined {
+    if (LIVE_BACK_LIFT.has(scene)) return { front: 0, back: 1 };
+    if (LIVE_FRONT_LIFT.has(scene)) return { front: 1, back: 0 };
+    return undefined;
+  }
+
+  /**
+   * Each frame, a scene in the room goes on: eased in or out, held in its pose, her top pulled off her breasts for a
+   * pose at them (her Dresser's pull, as a show pose pulls it: after syncShowPose, so it wins). Once it has eased all
+   * the way out it lets go of them, takes away the bodies made for it, and the camera goes back behind her.
+   */
+  private updateLiveScene(dt: number): void {
+    const live = this.live;
+    if (!live) return;
+    live.scene.setHeat(this.arousalShown, false);
+    live.scene.update(dt);
+    // Each stroke landing is heard, louder the faster; her peak is told.
+    const { beat } = live.scene;
+    if (beat.struck) this.audio.play("cloth", LIVE_STROKE_LOUDNESS * (0.6 + 0.6 * live.scene.pace));
+    if (beat.climax) this.notice(live.scene.climaxes > 1 ? `She peaks again (${live.scene.climaxes}).` : "She peaks.");
+    const pose = live.scene.scene;
+    const { tavern } = this;
+    const pull = LIVE_CHEST_BARE.has(pose) && live.herIndex === this.active ? topPull(tavern.playerBody, tavern.playerOutfit, tavern.strippedPieces) : null;
+    if (pull) this.dressers[live.herIndex].setPull(pull, live.scene.amount);
+    if (live.scene.finished) this.endLiveScene();
+  }
+
+  /** Ends a scene in the room at once: everyone let go, her back where she stood before it, the camera behind her. */
+  private endLiveScene(): void {
+    const live = this.live;
+    if (!live) return;
+    live.scene.release();
+    for (const walker of live.spawned) this.guestLayer.remove(walker.group);
+    live.her.position.set(live.from.x, live.from.y, live.from.z);
+    live.her.face(live.from.heading);
+    live.her.rest(0);
+    this.dressers[live.herIndex].setPull(null, 0);
+    this.viewMode?.endOrbit();
+    this.live = null;
+  }
 
   /**
    * Plays a moment in the comic panel. A cut-in (Karryn-style) always shows her bare, as KP's do, never dressed, and
@@ -5064,6 +5616,7 @@ export class Game {
     }
     // Paused: nothing moves, not even the guests.
     if (this.screen === "paused") {
+      this.phone.hide();
       if (this.input.pressed("Escape")) (this.panelBack ?? (() => this.resume()))();
       else {
         this.keyNav.update(this.navRoot());
@@ -5073,9 +5626,11 @@ export class Game {
       this.input.endFrame();
       return;
     }
+    // Her phone (phone.ts): Tab raises it; up, Esc, E and the numbers are its own while she walks about.
+    this.phone.update(dt);
     // Esc steps back out of a menu or a conversation, or pauses the night.
     if (this.input.pressed("Escape")) {
-      if (this.screen === "talk") this.leaveTalk();
+      if (this.screen === "talk" || (this.screen === "play" && this.liveTalk.open)) this.leaveTalk();
       else if (this.screen === "build") this.build.escape();
       else if (this.screen === "customize") this.closeCustomizer();
       else if (this.panelBack) this.panelBack();
@@ -5093,6 +5648,7 @@ export class Game {
     this.syncCoat();
     this.syncArousal(dt);
     this.syncFace(dt);
+    this.updateLiveScene(dt);
 
     if (this.screen === "story") {
       this.updateStory(dt);
@@ -5119,8 +5675,15 @@ export class Game {
       this.build.update(dt);
       this.siblings.forEach((sibling) => sibling.rest(dt));
       this.updateHud();
+    } else if (this.screen === "play" && this.liveTalk.open && this.updateLiveTalk(dt)) {
+      // A talk on the floor just handed over to the talk screen: the room carries on from the next frame.
     } else if (this.screen === "play") {
       this.updatePlay(dt);
+      // Talking on the floor, E is the talk's: no "E: ..." prompt or arrow for what the dot is on.
+      if (this.liveTalk.open) {
+        this.setPrompt("");
+        this.targetArrow.show(null);
+      }
       const { tavern } = this;
       this.chatter.update(
         dt,
@@ -5150,6 +5713,7 @@ export class Game {
     const story = this.storyProps();
     syncStoryProps(this.world.root, story);
     syncStoryProps(this.street.root, story);
+    this.updateThreshold(dt);
     this.updateFrontDoor(dt);
     this.syncCarried();
     this.syncStations();
@@ -5160,8 +5724,57 @@ export class Game {
       this.updateLog(dt);
       this.updateClock();
     }
+    // Her pose is set for the frame: the phone into her hand, and its camera placed.
+    this.phone.place(dt);
     this.updateSound();
     this.input.endFrame();
+  }
+
+  // ---------- Her phone (phone.ts, FEED_STAR.md §8) ----------
+
+  /** Whether her phone can be out (in a game, not the plans, the closet or a quest map), and whether its keys are its own. */
+  private phoneAllowed(): { shown: boolean; keys: boolean } {
+    const shown = !this.staging && !this.closetOpen && !this.questMap && ["play", "panel", "talk", "visitor"].includes(this.screen);
+    return { shown, keys: shown && this.screen === "play" && !this.liveTalk.open };
+  }
+
+  /** The tavern's props a post can show, where they are now: the stew pot (with stew in), the tap, a drink in her hands, the tables' mugs and candles, the candles in her rooms, and the bathroom mirror. */
+  private phoneProps(): PropSpot[] {
+    if (this.outdoors) return [];
+    const spots: PropSpot[] = [];
+    if (this.tavern.potState !== "empty") spots.push({ prop: "stew", at: this.spots.pot.clone().setY(POT_HEIGHT) });
+    spots.push({ prop: "tankard", at: this.spots.tap.clone().setY(TAP_HEIGHT) });
+    const carried = this.tavern.carrying[this.active];
+    const her = this.siblings[this.active].position;
+    if (carried === "ale" || (BOTTLE_KINDS as readonly string[]).includes(carried ?? "")) spots.push({ prop: "tankard", at: her.clone().setY(her.y + 1.05) });
+    if (carried === "stew") spots.push({ prop: "stew", at: her.clone().setY(her.y + 1.05) });
+    if (this.time >= this.phonePropsAt) {
+      this.phonePropsAt = this.time + 5;
+      this.phonePropNodes = [];
+      this.world.root.traverse((o) => {
+        const prop = /^Candle_/.test(o.name) ? "candle" : /^Mug_/.test(o.name) ? "tankard" : o.name === "Bath_Washstand" ? "mirror" : null;
+        if (prop) this.phonePropNodes.push({ prop, node: o });
+      });
+    }
+    for (const { prop, node } of this.phonePropNodes) {
+      if (!node.visible) continue;
+      // The mirror hangs over the vanity (furnishings.ts addBathroom), not at its middle.
+      spots.push({ prop, at: prop === "mirror" ? MIRROR_AT.clone() : node.getWorldPosition(new Vector3()) });
+    }
+    return spots;
+  }
+
+  private phonePropNodes: { prop: PropSpot["prop"]; node: Object3D }[] = [];
+  private phonePropsAt = 0;
+
+  /** The picture of her in a scene (battleview.ts) for her phone to film: a sex scene she said yes to, or a brawl. */
+  private phoneScene(): FilmSource | null {
+    const picture = this.battleView.filmable;
+    if (!picture) return null;
+    const explicit = picture.scene !== null;
+    // Not hers to film: KP's defeat (nobody's asking), or a foe having her mid-brawl with Consent off.
+    const chosen = !(this.tavern.duel?.forced ?? false) && !(explicit && picture.mode === "brawl" && this.tavern.consentOff);
+    return { label: explicit ? "a scene after hours" : picture.mode === "brawl" ? "the brawl" : "after hours", explicit, chosen, canvas: picture.canvas };
   }
 }
 

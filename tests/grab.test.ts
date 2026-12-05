@@ -25,7 +25,6 @@ function grabbed(settings: Partial<TouchSettings> = {}): Tavern {
   t.guestArrived(guest.id);
   t.interact(0, { kind: "station", station: "tap" });
   run(t, 2);
-  t.interact(0, { kind: "station", station: "tap" });
   guest.lust = 10;
   guest.mood = "lust";
   guest.patience = 0.01;

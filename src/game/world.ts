@@ -18,6 +18,11 @@ const LIGHT_STYLES: Record<string, LightStyle> = {
   lantern: { color: 0xffb060, intensity: 14, distance: 10, shadow: true, flicker: 0.06 },
   candle: { color: 0xffb56b, intensity: 3.5, distance: 5, shadow: false, flicker: 0.14 },
   oven: { color: 0xff8a3a, intensity: 6, distance: 4.5, shadow: false, flicker: 0.18 },
+  // The modern pub's light over the bar (2026-12-04): a warm electric bulb in a pendant, steady.
+  pendant: { color: 0xffc27a, intensity: 16, distance: 11, shadow: true, flicker: 0 },
+  // A lamp in the rooms past the taproom, made modern with it (2026-12-04): a bedside or wall light, steady and warm,
+  // without shadows (as the candles it stands in for).
+  lamp: { color: 0xffc98a, intensity: 4, distance: 5.5, shadow: false, flicker: 0 },
 };
 
 /** Longest allowed triangle edge in the room, so affine textures warp without tearing apart. */
@@ -54,8 +59,9 @@ export interface Seat {
 
 const CHAIR_HEIGHT = 0.5;
 const STOOL_HEIGHT = 0.61;
-const TABLE_HEIGHT = 0.79;
-const BAR_HEIGHT = 1.1;
+/** How high a taproom table's top and the bar's counter stand (a scene on one is set on it: livescene.ts). */
+export const TABLE_HEIGHT = 0.79;
+export const BAR_HEIGHT = 1.1;
 const APPROACH_DISTANCE = 0.6;
 const PLATE_REACH = 0.55;
 
@@ -163,9 +169,12 @@ export function setupWorld(root: Object3D, whole: readonly string[] = []): World
   const anchors: Object3D[] = [];
 
   root.traverse((object) => {
-    if (NO_SHADOW_CASTERS.has(object.name) || object.name.startsWith("Candle_")) {
+    // Blender can mark a piece "noshadow" too (build_taproom.py: the signs, the ceiling, the dressing on the walls).
+    if (NO_SHADOW_CASTERS.has(object.name) || object.name.startsWith("Candle_") || object.userData.noshadow) {
       object.traverse((child) => (child.castShadow = false));
     }
+    // Glass lets the light through (the window's panes, the front door's, a lamp's): it casts no shadow.
+    if (object instanceof Mesh && !Array.isArray(object.material) && object.material.transparent) object.castShadow = false;
     if (object.userData.collide) {
       const box = new Box3().setFromObject(object);
       colliders.push({ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z });

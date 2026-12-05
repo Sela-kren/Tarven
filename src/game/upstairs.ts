@@ -6,7 +6,7 @@
  * and bathroom stay on the ground floor, behind the east door (furnishings.ts).
  *
  * Upstairs is its own area in the same world, built far off to the east at `UPSTAIRS_ORIGIN` where the taproom camera
- * never sees it (the way the high street stands at STREET_ORIGIN): reach the top of the stairs and the screen fades to
+ * never sees it (and a hill on the street stands over it, street.ts): reach the top of the stairs and the screen fades to
  * the landing up there; step back onto the top of the stairs and it fades back down to their foot.
  *
  * Upstairs, the landing is at the west end, over the stair hall, with the stair well along its north wall. A corridor
@@ -28,6 +28,7 @@
 import { Box3, Group, Mesh, Object3D, PointLight, Vector3 } from "three";
 import type { Rect, Vec2 } from "./collision";
 import {
+  addSheerWindow,
   BATHROOM_FROM_X,
   BATHROOM_VIEW,
   BEDROOM_FROM_X,
@@ -157,38 +158,54 @@ const DOORWAY_Z: [number, number] = [STAIR_HALL_LOT.doorRow, STAIR_HALL_LOT.door
 const WEST_WALL: [number, number] = [-7.4, -7.0];
 const DOOR_HEIGHT = 2.3;
 
-/** Builds the stair hall west of the taproom, with the stairs up, and trims the doorway into it. */
+/** The pub wall's picture (and the bedrooms', in its style) runs from the floor to the ceiling: one to a wall-height. */
+const WALL_PICTURE = { tile: 1 / 3.2 };
+
+/**
+ * Builds the stair hall west of the taproom, with the stairs up, and trims the doorway into it. Since the taproom
+ * became a modern pub (2026-12-04) the hall is the pub's too: its wall and herringbone floor, a dark beam, walnut
+ * casings round the doorway, an oak and white-painted staircase with a runner, and a striped mat inside the door.
+ */
 export function addStairHall(root: Object3D): void {
   const m = roomMaterials(root);
-  const stone = { tile: 0.5 };
+  const wall = m("TP_wall");
+  const walnut = m("TP_walnut");
   const { minX, maxX, minZ, maxZ } = HALL;
   const [x0, x1] = WEST_WALL;
   const [d0, d1] = DOORWAY_Z;
 
-  // The doorway: the building plan draws the west wall either side of it (house.ts); this is its lintel and posts.
-  new Piece("Stair_Doorway")
-    .add(box([x0, DOOR_HEIGHT, d0], [x1, WALL_HEIGHT, d1], stone), m("T_stone"))
-    .add(box([x0 - 0.05, 0, d0 - 0.12], [x1 + 0.05, DOOR_HEIGHT, d0], { swap: true }), m("T_wood"))
-    .add(box([x0 - 0.05, 0, d1], [x1 + 0.05, DOOR_HEIGHT, d1 + 0.12], { swap: true }), m("T_wood"))
-    .add(box([x0 - 0.05, DOOR_HEIGHT, d0 - 0.12], [x1 + 0.05, DOOR_HEIGHT + 0.14, d1 + 0.12]), m("T_wood"))
-    .into(root);
+  // The doorway: the building plan draws the west wall either side of it (house.ts); this is the wall over it, the
+  // painted linings inside it and the walnut casings on both faces.
+  const paint = m("TP_paint_white");
+  const doorway = new Piece("Stair_Doorway")
+    .add(box([x0, DOOR_HEIGHT, d0], [x1, WALL_HEIGHT, d1], WALL_PICTURE), wall)
+    .add(box([x0, 0, d0], [x1, DOOR_HEIGHT, d0 + 0.015]), paint)
+    .add(box([x0, 0, d1 - 0.015], [x1, DOOR_HEIGHT, d1]), paint)
+    .add(box([x0, DOOR_HEIGHT - 0.015, d0], [x1, DOOR_HEIGHT, d1]), paint);
+  for (const [a, b] of [[x0 - 0.03, x0], [x1, x1 + 0.03]]) {
+    doorway
+      .add(box([a, 0, d0 - 0.12], [b, DOOR_HEIGHT + 0.12, d0], { swap: true }), walnut)
+      .add(box([a, 0, d1], [b, DOOR_HEIGHT + 0.12, d1 + 0.12], { swap: true }), walnut)
+      .add(box([a, DOOR_HEIGHT, d0 - 0.12], [b, DOOR_HEIGHT + 0.12, d1 + 0.12]), walnut);
+  }
+  doorway.into(root);
 
-  // The hall: plank floor, a solid north and west wall, the low sill to the south, and a beam.
-  new Piece("Hall_Floor").add(box([minX - WALL, -0.2, minZ - WALL], [x1, 0, maxZ + WALL], stone), m("T_floor")).into(root);
+  // The hall: the pub's floor, its wall on the north and west and the low sill to the south, and a dark beam.
+  new Piece("Hall_Floor").add(box([minX - WALL, -0.2, minZ - WALL], [x1, 0, maxZ + WALL], { tile: 0.5 }), m("TP_floor")).into(root);
   new Piece("Hall_Wall_N", true)
-    .add(box([minX - WALL, 0, minZ - WALL], [maxX, WALL_HEIGHT, minZ], stone), m("T_stone"))
+    .add(box([minX - WALL, 0, minZ - WALL], [maxX, WALL_HEIGHT, minZ], WALL_PICTURE), wall)
     .into(root);
   new Piece("Hall_Wall_W", true)
-    .add(box([minX - WALL, 0, minZ], [minX, WALL_HEIGHT, maxZ + WALL], stone), m("T_stone"))
+    .add(box([minX - WALL, 0, minZ], [minX, WALL_HEIGHT, maxZ + WALL], WALL_PICTURE), wall)
     .into(root);
   new Piece("Hall_Wall_S", true)
-    .add(box([minX, 0, maxZ], [maxX, SILL_HEIGHT, maxZ + WALL], stone), m("T_stone"))
+    .add(box([minX, 0, maxZ], [maxX, SILL_HEIGHT, maxZ + WALL], WALL_PICTURE), wall)
     .into(root);
   new Piece("Hall_Beams")
-    .add(box([minX, WALL_HEIGHT - 0.28, minZ], [maxX, WALL_HEIGHT, minZ + 0.2]), m("T_wood"))
+    .add(box([minX, WALL_HEIGHT - 0.28, minZ], [maxX, WALL_HEIGHT, minZ + 0.2], { tile: 0.5 }), m("TP_beam"))
     .into(root);
-  // A mat inside the doorway, before the foot of the stairs.
-  new Piece("Hall_Rug").add(box([-8.35, 0, -3.75], [-7.45, 0.02, -2.55], { fit: true }), m("T_rug")).into(root);
+  // A striped mat inside the doorway, before the foot of the stairs.
+  new Piece("Hall_Rug").add(box([-8.35, 0, -3.75], [-7.45, 0.02, -2.55], { fit: true, swap: true }), m("TP_runner")).into(root);
 
   // The stairs along the north wall, climbing west to the floor above.
   const stairs = buildStairsUp(m);
@@ -196,8 +213,8 @@ export function addStairHall(root: Object3D): void {
   stairs.rotation.y = STAIRS_TURN;
   root.add(withIndices(stairs));
 
-  // A candle on a shelf on the west wall, over the way along beside the stairs.
-  new Piece("Hall_Shelf").add(box([minX, 1.4, -3.3], [minX + 0.2, 1.45, -2.8]), m("T_tabletop")).into(root);
+  // A candle on a floating oak shelf on the west wall, over the way along beside the stairs.
+  new Piece("Hall_Shelf").add(box([minX, 1.4, -3.3], [minX + 0.2, 1.45, -2.8], { tile: 1 / 1.2 }), m("TP_oak")).into(root);
   candle(root, "Candle_Hall", new Vector3(minX + 0.1, 1.45, -3.05), m);
 }
 
@@ -323,45 +340,46 @@ export function addUpstairs(root: Object3D): void {
   floor.name = "Upstairs";
   floor.position.copy(o);
   root.add(floor);
-  const stone = { tile: 0.5 };
+  // Modern since 2026-12-04, as the taproom and her rooms below: the pub's oak floor, the bedrooms' painted panelling
+  // and plaster, dark beams, sheer curtains over the windows (they look out on no street), a striped runner.
+  const boards = { tile: 0.5 };
+  const oakFloor = m("TP_floor");
 
   // The floorboards, with a hole for the stair well (whose own boards fill the rest of its footprint).
   const well = { minX: STAIRS_AT.x - 2.1, maxX: STAIRS_AT.x + 2.1, minZ: STAIRS_AT.z - 0.6, maxZ: STAIRS_AT.z + 0.6 };
   const north = LANDING_HALL.minZ - WALL;
   new Piece("Upstairs_Floor")
-    .add(box([OUTER.minX, -0.2, north], [well.minX, 0, OUTER.maxZ], stone), m("T_floor"))
-    .add(box([well.maxX, -0.2, north], [LANDING_WALL[1], 0, OUTER.maxZ], stone), m("T_floor"))
-    .add(box([well.minX, -0.2, well.maxZ], [well.maxX, 0, OUTER.maxZ], stone), m("T_floor"))
-    .add(box([well.minX, -0.2, north], [well.maxX, 0, well.minZ], stone), m("T_floor"))
-    .add(box([LANDING_WALL[1], -0.2, OUTER.minZ], [OUTER.maxX, 0, OUTER.maxZ], stone), m("T_floor"))
+    .add(box([OUTER.minX, -0.2, north], [well.minX, 0, OUTER.maxZ], boards), oakFloor)
+    .add(box([well.maxX, -0.2, north], [LANDING_WALL[1], 0, OUTER.maxZ], boards), oakFloor)
+    .add(box([well.minX, -0.2, well.maxZ], [well.maxX, 0, OUTER.maxZ], boards), oakFloor)
+    .add(box([well.minX, -0.2, north], [well.maxX, 0, well.minZ], boards), oakFloor)
+    .add(box([LANDING_WALL[1], -0.2, OUTER.minZ], [OUTER.maxX, 0, OUTER.maxZ], boards), oakFloor)
     .into(floor);
+  const wallPaint = m("TP_wall_bed");
   for (const wall of upstairsWalls()) {
     const { minX, maxX, minZ, maxZ } = wall.rect;
-    new Piece(wall.name, true).add(box([minX, 0, minZ], [maxX, wall.height, maxZ], stone), m("T_stone")).into(floor);
+    new Piece(wall.name, true).add(box([minX, 0, minZ], [maxX, wall.height, maxZ], WALL_PICTURE), wallPaint).into(floor);
   }
   // Beams along the north walls, and a window in each room.
   new Piece("Upstairs_Beams")
-    .add(box([LANDING_WALL[1], WALL_HEIGHT - 0.28, ROOMS_MIN_Z], [OUTER.maxX - WALL, WALL_HEIGHT, ROOMS_MIN_Z + 0.2]), m("T_wood"))
-    .add(box([LANDING_HALL.minX, WALL_HEIGHT - 0.28, LANDING_HALL.minZ], [LANDING_HALL.maxX, WALL_HEIGHT, LANDING_HALL.minZ + 0.2]), m("T_wood"))
+    .add(box([LANDING_WALL[1], WALL_HEIGHT - 0.28, ROOMS_MIN_Z], [OUTER.maxX - WALL, WALL_HEIGHT, ROOMS_MIN_Z + 0.2], boards), m("TP_beam"))
+    .add(box([LANDING_HALL.minX, WALL_HEIGHT - 0.28, LANDING_HALL.minZ], [LANDING_HALL.maxX, WALL_HEIGHT, LANDING_HALL.minZ + 0.2], boards), m("TP_beam"))
     .into(floor);
   for (const room of UPSTAIRS_ROOMS) {
     const mid = (room.minX + room.maxX) / 2;
-    new Piece(`Upstairs_Window_${room.name}`)
-      .add(box([mid - 0.5, 1.15, ROOMS_MIN_Z - 0.02], [mid + 0.5, 2.35, ROOMS_MIN_Z + 0.02], { fit: true }), m("T_window"))
-      .add(box([mid - 0.6, 2.35, ROOMS_MIN_Z - 0.06], [mid + 0.6, 2.47, ROOMS_MIN_Z + 0.08]), m("T_wood"))
-      .add(box([mid - 0.6, 1.03, ROOMS_MIN_Z - 0.06], [mid + 0.6, 1.15, ROOMS_MIN_Z + 0.12]), m("T_wood"))
-      .into(floor);
+    addSheerWindow(floor, `Upstairs_Window_${room.name}`, mid - 0.5, mid + 0.5, 1.15, 2.35, ROOMS_MIN_Z, m);
   }
   // A runner from the landing down the corridor.
-  new Piece("Upstairs_Rug").add(box([-12.8, 0, 3.25], [7.0, 0.02, 3.95], { tile: 0.6 }), m("T_rug")).into(floor);
-  // Candles on little shelves: on the partitions' corridor ends, and on the landing's west wall.
+  new Piece("Upstairs_Rug").add(box([-12.8, 0, 3.25], [7.0, 0.02, 3.95], { fit: true }), m("TP_runner")).into(floor);
+  // Candles on little oak shelves: on the partitions' corridor ends, and on the landing's west wall.
+  const oak = m("TP_oak");
   for (const room of UPSTAIRS_ROOMS.slice(1)) {
     const x = room.minX - PARTITION / 2;
-    new Piece("Corridor_Shelf").add(box([x - 0.12, 1.45, CORRIDOR.minZ], [x + 0.12, 1.5, CORRIDOR.minZ + 0.18]), m("T_tabletop")).into(floor);
+    new Piece("Corridor_Shelf").add(box([x - 0.12, 1.45, CORRIDOR.minZ], [x + 0.12, 1.5, CORRIDOR.minZ + 0.18], { tile: 1 / 1.2 }), oak).into(floor);
     candle(floor, "Candle_Corridor", new Vector3(x, 1.5, CORRIDOR.minZ + 0.09), m);
   }
   const wallX = LANDING_HALL.minX;
-  new Piece("Landing_Shelf").add(box([wallX, 1.45, -2.0], [wallX + 0.2, 1.5, -1.5]), m("T_tabletop")).into(floor);
+  new Piece("Landing_Shelf").add(box([wallX, 1.45, -2.0], [wallX + 0.2, 1.5, -1.5], { tile: 1 / 1.2 }), oak).into(floor);
   candle(floor, "Candle_Landing", new Vector3(wallX + 0.1, 1.5, -1.75), m);
 
   // The top of the stairs, over the stairs in the hall below.

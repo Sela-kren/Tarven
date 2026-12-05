@@ -37,7 +37,6 @@ function asked(desire = 0, before: (t: Tavern, guest: Guest) => void = () => {})
   t.guestArrived(guest.id);
   t.interact(0, { kind: "station", station: "tap" });
   run(t, 2);
-  t.interact(0, { kind: "station", station: "tap" });
   guest.lust = 10;
   guest.mood = "lust";
   guest.patience = 0.01;
@@ -308,7 +307,6 @@ describe("broken cups and dishes", () => {
     t.tick(0, idle);
     t.interact(0, { kind: "station", station: "tap" });
     run(t, 2);
-    t.interact(0, { kind: "station", station: "tap" });
     const stock = t.stock.cup;
     t.stumble(0);
     expect(t.stock.cup).toBe(stock - 1);

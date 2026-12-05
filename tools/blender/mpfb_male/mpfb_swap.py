@@ -11,6 +11,9 @@ smoothed, and filled where it found nothing), and every worn mesh rides along wi
 - his penis and scrotum are laid on it again (build_world's add_penis, passed in);
 - his physique keys (MPFB shape keys "<slider>_p" / "<slider>_n") are carried onto every worn mesh, each corner bound
   to the skin under it, so the clothes, shoes and hair follow the game's physique sliders.
+- (2026-12-05) his default hair (Male_Hair, "Short") is her short wolf cut's textured cards from the master
+  (art/female_master.blend Female_Hair), laid over his scalp with its fringe cut short (card_hair), material
+  T_hair_m_cards; it was a faceted spiky shell.
 The fitting helpers are real_heroin's (sculpt_fit.py, real_heroin_swap.py).
 """
 import os
@@ -79,6 +82,13 @@ SWAP = {
     # low-poly panels made for the ring-built body read as cloth on the smooth MPFB one.
     "cloth_subdiv": 1,
     "hug": ("Male_HairBuzz", "Male_HairLong", "Male_HairPonytail"),
+    # His default short hair (Male_Hair, the "Short" style) as hair cards: her short wolf cut (the master's Female_Hair,
+    # textured cards) laid over his scalp (card_hair), instead of the faceted spiky shell it was (the user, 2026-12-05:
+    # "the male hair ... look very off"). Its own material, T_hair_m_cards, a copy of hers with her picture.
+    "card_hair": {"target": "Male_Hair", "source": "Female_Hair", "material": "T_hair_m_cards", "above_joint": 0.035,
+                  # Her fringe reaches her eyes: on him it's cut short, the strands in front below `fringe` over the
+                  # head's middle drawn up to `keep` of their length below it, and kept `off` his skin.
+                  "fringe": 0.05, "keep": 0.3, "front": 0.25, "off": 0.003},
     "hug_shape": {"reach": 0.035, "least": 0.003, "edge": 0.0015, "tuck": 0.012, "passes": 12},
 }
 
@@ -339,6 +349,109 @@ def body_weights(obj, group):
             if e.group == g.index:
                 out[v.index] = e.weight
     return out
+
+
+FEMALE_MASTER = os.path.join(HERE, "..", "..", "..", "art", "female_master.blend")
+
+
+def _head_box(X, joint_z, above):
+    """The head's middle and size (x, y, z) from the points above its joint."""
+    H = X[X[:, 2] > joint_z + above]
+    lo, hi = H.min(0), H.max(0)
+    return (lo + hi) / 2, hi - lo
+
+
+def card_hair(obj, S, tris, neck_z, cfg):
+    """
+    His default hair made of her short hair's cards (the master's Female_Hair): each card corner keeps its height over
+    her scalp, laid out over his along the same way from the head's middle (her head's box stretched to his), and the
+    corners that hang below her head (her nape) stretched with the box. Head weight only, its own material (a copy of
+    hers, with her picture). His old mesh's object, modifiers and data name are kept.
+    """
+    path = os.path.abspath(FEMALE_MASTER)
+    if not os.path.exists(path):
+        log(f"card_hair: {path} is missing; {obj.name} kept as it was")
+        return
+    with bpy.data.libraries.load(path) as (src, dst):
+        dst.objects = [nm for nm in src.objects if nm in (cfg["source"], "Female_Body")]
+    hair = next(o for o in dst.objects if o.name.startswith(cfg["source"]))
+    her = next(o for o in dst.objects if o.name.startswith("Female_Body"))
+    hw = np.array(hair.matrix_world)
+    HX = np.array([v.co[:] for v in hair.data.vertices]) @ hw[:3, :3].T + hw[:3, 3]
+    bw_ = np.array(her.matrix_world)
+    BX = np.array([v.co[:] for v in her.data.vertices]) @ bw_[:3, :3].T + bw_[:3, 3]
+    her_joint = 1.466
+    bone = her.parent.data.bones.get("Female_Head") if her.parent is not None and her.parent.type == "ARMATURE" else None
+    if bone is not None:
+        her_joint = float((her.parent.matrix_world @ bone.head_local).z)
+    c_f, size_f = _head_box(BX, her_joint, cfg["above_joint"])
+    c_m, size_m = _head_box(S, neck_z, cfg["above_joint"])
+    k = size_m / size_f
+    keep_f = BX[:, 2] > her_joint - 0.03
+    ftris = [p.vertices[:] for p in her.data.polygons if keep_f[list(p.vertices)].all()]
+    ftree = BVHTree.FromPolygons([Vector(p) for p in BX], ftris)
+    keep_m = S[:, 2] > neck_z - 0.03
+    mtris = [tuple(int(i) for i in t) for t in tris if keep_m[t].all()]
+    mtree = BVHTree.FromPolygons([Vector(p) for p in S], mtris)
+    Y = np.zeros_like(HX)
+    laid = 0
+    for i, p in enumerate(HX):
+        d = p - c_f
+        r = float(np.linalg.norm(d))
+        stretched = c_m + d * k
+        if r < 1e-6:
+            Y[i] = stretched
+            continue
+        u = d / r
+        hf = ftree.ray_cast(Vector(c_f), Vector(u), 0.3)[0]
+        um = u * k
+        um /= np.linalg.norm(um)
+        hm = mtree.ray_cast(Vector(c_m), Vector(um), 0.3)[0]
+        if hf is None or hm is None:
+            Y[i] = stretched
+            continue
+        over = r - (np.array(hf) - c_f) @ u
+        Y[i] = np.array(hm) + um * over
+        laid += 1
+    # His fringe cut short: the strands in front, below the forehead, drawn up, then kept off his skin.
+    fringe_z = c_m[2] + cfg["fringe"]
+    for i, p in enumerate(HX):
+        d = p - c_f
+        r = float(np.linalg.norm(d))
+        if r < 1e-6 or d[1] / r < cfg["front"] or Y[i][2] >= fringe_z:
+            continue
+        Y[i][2] = fringe_z - (fringe_z - Y[i][2]) * cfg["keep"]
+        near = mtree.find_nearest(Vector(Y[i]), 0.05)
+        if near[0] is not None:
+            h = float((Vector(Y[i]) - near[0]).dot(near[1]))
+            if h < cfg["off"]:
+                Y[i] = Y[i] + np.array(near[1]) * (cfg["off"] - h)
+    # His own mesh: hers, moved; his object keeps its place, modifiers and data name.
+    me = hair.data.copy()
+    inv = np.array(obj.matrix_world.inverted())
+    local = Y @ inv[:3, :3].T + inv[:3, 3]
+    me.vertices.foreach_set("co", local.ravel())
+    me.update()
+    mat = me.materials[0].copy() if len(me.materials) and me.materials[0] is not None else None
+    if mat is not None:
+        mat.name = cfg["material"]
+        me.materials.clear()
+        me.materials.append(mat)
+        for poly in me.polygons:
+            poly.material_index = 0
+    old = obj.data
+    name = old.name
+    groups = [g.name for g in obj.vertex_groups]
+    obj.data = me
+    bpy.data.meshes.remove(old)
+    me.name = name
+    obj.vertex_groups.clear()
+    head = obj.vertex_groups.new(name=next((g for g in groups if g.endswith("_Head")), "Male_Head"))
+    head.add(list(range(len(me.vertices))), 1.0, "REPLACE")
+    for o in list(dst.objects):
+        if o.name in bpy.data.objects:
+            bpy.data.objects.remove(o, do_unlink=True)
+    log(f"{obj.name}: her short hair's cards laid on his scalp ({laid} of {len(Y)} corners over it, head x{np.round(k, 3)})")
 
 
 def load_skin():
@@ -808,6 +921,9 @@ def swap_in(rig, body, meshes, name, add_penis, clear=None, swap=None, genital_m
     for obj in worn:
         if obj.name.split(".")[0] in swap["hug"]:
             hug_scalp(obj, S0, stris, float(J["Head"][2]), swap)
+    for obj in worn:
+        if obj.name.split(".")[0] == swap["card_hair"]["target"]:
+            card_hair(obj, S0, stris, float(J["Head"][2]), swap["card_hair"])
 
     # --- the bones onto MPFB's joints, each keeping its direction and roll
     bpy.context.view_layer.objects.active = rig

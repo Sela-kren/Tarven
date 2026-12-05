@@ -868,3 +868,35 @@ body:has(#build.open) #status-card {
 #aim-dot.on {
   display: block;
 }
+
+/* The ring round the aim dot that fills while E is held for a job: pouring, ladling, scrubbing (holdwork.ts,
+   handview.ts HoldRing). --hold runs from 0 to 1. */
+#hold-ring {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  background: conic-gradient(var(--gold) calc(var(--hold, 0) * 360deg), rgba(0, 0, 0, 0.45) 0);
+  -webkit-mask: radial-gradient(circle, transparent 8px, #000 9px);
+  mask: radial-gradient(circle, transparent 8px, #000 9px);
+  pointer-events: none;
+  z-index: 5;
+  display: none;
+}
+#hold-ring.on {
+  display: block;
+}
+
+/* The prompt while E is held for a job: a bar under the words, filling with it (--hold, 0 to 1). */
+#prompt.holding::after {
+  content: "";
+  display: block;
+  width: 160px;
+  height: 6px;
+  margin: 6px auto 0;
+  border: 1px solid #000;
+  background: linear-gradient(to right, var(--gold) calc(var(--hold, 0) * 100%), rgba(0, 0, 0, 0.55) 0);
+}

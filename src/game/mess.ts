@@ -78,8 +78,8 @@ const CORNER_STAND_ALONG = [0.45, 0.9];
 const WEB_PLACES: readonly { wall: "north" | "east"; along: number; spread: -1 | 0 | 1; top: number }[] = [
   // Down low in the back wall's west corner, where the broom never reached.
   { wall: "north", along: -7, spread: 1, top: 0.8 },
-  // Against the post between the window and the front door.
-  { wall: "north", along: -3.3, spread: 1, top: 1.95 },
+  // (Against the post between the window and the front door was dropped 2026-12-04: the pub's coat hooks and the
+  // Open/Closed sign hang there now, and the web hung through them.)
   // Up in the corners either side of the bedroom door's frame.
   { wall: "east", along: -0.72, spread: -1, top: 2.3 },
   { wall: "east", along: 0.72, spread: 1, top: 2.3 },
@@ -277,6 +277,24 @@ export class MessLayer {
   /** Where each still-dirty mess can be cleaned from. */
   spots(id: number): readonly Vector3[] {
     return this.drawn.get(id)?.spots ?? [];
+  }
+
+  /**
+   * Where a cobweb itself hangs, for aiming at it from her own level (its `spots` are the floor she stands on to
+   * reach it, which is under her feet when she looks at the web): the wall point at its top, and how far down it
+   * hangs. Null for any other mess.
+   */
+  webAt(mess: Mess): { top: Vector3; drop: number } | null {
+    if (mess.kind !== "cobweb") return null;
+    const spot = this.cobwebSpots[mess.spots[0] % Math.max(1, this.cobwebSpots.length)];
+    if (!spot) return null;
+    // A corner web fans out one way along the wall from its corner: aim at the middle of that fan.
+    const radius = spot.spread !== 0 ? CORNER_WEB_RADIUS : WALL_WEB_RADIUS;
+    const along = (spot.spread * radius) / 2;
+    const top = spot.anchor.clone();
+    top.x += Math.cos(spot.facing) * along;
+    top.z -= Math.sin(spot.facing) * along;
+    return { top, drop: radius };
   }
 
   /** Draws new messes, and shrinks away the ones that have been cleaned. */

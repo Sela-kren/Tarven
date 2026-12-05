@@ -25,6 +25,7 @@ import { cardFraming, facingTurn } from "./battleframe";
 import type { BrawlBeat } from "./brawlscene";
 import { makeProps, makeTable } from "./scenetable";
 import { blendScene, placeBody, SCENE_JOINS, SCENE_POSES, sceneFraming, sizeForScene, type Body, type Posed, type ScenePose, type ScenePoseName } from "./sexpose";
+import { sceneBreath, sceneSway } from "./stagepose";
 
 /**
  * The big picture of her during a fight, the way Karryn's Prison shows Karryn the whole time she battles,
@@ -440,6 +441,14 @@ export class BattleView {
     this.beatClock = 0;
   }
 
+  /**
+   * The picture as it's shown now, for her phone to film (phone.ts): its canvas, the scene in it (null in a brawl, or
+   * after hours before anyone's with her), and whether it's a brawl or after hours. Null while it's not up.
+   */
+  get filmable(): { canvas: HTMLCanvasElement; scene: ScenePoseName | null; mode: BattleMode } | null {
+    return this.active ? { canvas: this.canvas, scene: this.sceneName, mode: this.mode } : null;
+  }
+
   hide(): void {
     this.active = false;
     this.beats = [];
@@ -689,19 +698,10 @@ export class BattleView {
     if (!model) return;
     const t = this.time;
     const heat = this.shownHeat;
-    const rate = 1.6 + heat * 2.4;
-    const breath = Math.sin(t * rate) * (0.02 + heat * 0.03);
-    const tremble = this.edge ? Math.sin(t * 41) * 0.012 + Math.sin(t * 29) * 0.008 : 0;
     const f = this.flinch * this.flinch;
     // Over any pose: a breath, a hunch from a flinch, her head tipping back as she gets hotter and snapping aside
-    // when she's hit.
-    const extra: PoseExtra = {
-      torsoX: breath - f * (this.flinchHard ? 0.25 : 0.12),
-      torsoY: tremble,
-      headX: -heat * 0.12 + f * 0.1,
-      headY: (this.flinchHard ? f * 0.45 : 0) + tremble * 2,
-      headZ: heat * 0.08,
-    };
+    // when she's hit (stagepose.ts, shared with the scenes played in the room).
+    const extra: PoseExtra = sceneBreath(t, heat, this.edge, this.flinch, this.flinchHard);
     this.lens();
     if (this.inScene) {
       this.setScene(this.currentScene(), extra);
@@ -723,7 +723,7 @@ export class BattleView {
       if (bones.head) bones.head.rotation.set(extra.headX, extra.headY, extra.headZ);
       model.rotation.y = this.baseTurn;
     }
-    if (bones.hips) bones.hips.rotation.y = Math.sin(t * 0.7) * 0.03 * (0.5 + heat);
+    if (bones.hips) bones.hips.rotation.y = sceneSway(t, heat);
     if (!this.inScene) model.position.x = this.flinchHard ? -f * 0.05 * this.scale * (this.facing === "right" ? 1 : -1) : 0;
     model.updateMatrixWorld(true);
     if (bones.head) {

@@ -97,13 +97,20 @@ function slopedBand(from: number, to: number, y0: number, slope: number, depth: 
 
 /* ------------------------------------------------------------------------------------------------ stairs */
 
-/** A straight timber staircase climbing north, open on the west side with a handrail, the space under it boarded in. */
+/**
+ * A straight staircase climbing north, open on the west side with a handrail, the space under it boarded in. Modern
+ * since 2026-12-04, as the pub: oak treads with a striped wool runner up the middle, white-painted risers, boarding
+ * and stringers, oak newels and handrail on slim black steel balusters.
+ */
 export function buildStairsUp(m: Materials): Object3D {
-  const wood = m("T_wood");
-  const boards = m("T_crate");
-  const iron = m("T_iron");
+  const wood = m("TP_oak");
+  const boards = m("TP_paint_white");
+  const runner = m("TP_runner");
+  const iron = m("TP_brass");
+  const steel = m("TP_black");
   const half = STAIRS_WIDTH / 2;
   const stringer = 0.06;
+  const strip = 0.32;
   const piece = new Piece("Stairs_Up");
 
   for (let i = 0; i < STAIRS_STEPS; i++) {
@@ -111,22 +118,25 @@ export function buildStairsUp(m: Materials): Object3D {
     const front = FOOT_Z - i * GOING;
     const back = front - GOING;
     // The boarded column under each tread; its south face is the riser, set back under the tread's nosing.
-    piece.add(box([-half + 0.01, 0, back], [half - 0.01, top - 0.04, front - 0.03], { tile: 0.9, swap: true }), boards);
-    piece.add(box([-half + stringer, top - 0.04, back], [half - stringer, top, front], { tile: 0.8 }), wood);
+    piece.add(box([-half + 0.01, 0, back], [half - 0.01, top - 0.04, front - 0.03], { tile: 1, swap: true }), boards);
+    piece.add(box([-half + stringer, top - 0.04, back], [half - stringer, top, front], { tile: 1 / 1.2 }), wood);
+    // The runner over the tread (set back from its back edge) and down the riser under its nosing.
+    piece.add(box([-strip, top, back + 0.02], [strip, top + 0.008, front], { fit: true, swap: true }), runner);
+    piece.add(box([-strip, top - RISER, front - 0.03], [strip, top - 0.04, front - 0.022], { fit: true }), runner);
   }
 
   // Stringers both sides, their top edge just over the nosings, cut level at the floor and at the floor above.
   const slope = RISER / GOING;
   const band = slopedBand(FOOT_Z, -FOOT_Z, RISER + 0.05, slope, 0.38, 0, STAIRS_RISE);
-  piece.add(prism(band, -half, -half + stringer), wood);
-  piece.add(prism(band, half - stringer, half), wood);
+  piece.add(prism(band, -half, -half + stringer), boards);
+  piece.add(prism(band, half - stringer, half), boards);
 
-  // A low cupboard door in the boarding under the high end.
+  // A low cupboard door in the boarding under the high end, painted, with a brass knob.
   piece
-    .add(box([-half, 0.03, -0.95], [-half + 0.015, 1.45, -0.27], { tile: 0.9, swap: true }), wood)
-    .add(box([-half - 0.01, 0.3, -0.92], [-half, 0.36, -0.5]), iron)
-    .add(box([-half - 0.01, 1.1, -0.92], [-half, 1.16, -0.5]), iron)
-    .add(box([-half - 0.03, 0.7, -0.4], [-half, 0.78, -0.35]), iron);
+    .add(box([-half, 0.03, -0.95], [-half + 0.015, 1.45, -0.27], { tile: 1, swap: true }), boards)
+    .add(box([-half - 0.006, 0.09, -0.9], [-half, 1.39, -0.89]), boards)
+    .add(box([-half - 0.006, 0.09, -0.33], [-half, 1.39, -0.32]), boards)
+    .add(box([-half - 0.03, 0.7, -0.4], [-half, 0.74, -0.36]), iron);
 
   // The handrail on the open west side, on newel posts at the foot and the top, with a baluster on every tread.
   const railX: [number, number] = [-half, -half + stringer];
@@ -155,16 +165,17 @@ export function buildStairsUp(m: Materials): Object3D {
   for (let i = 1; i < STAIRS_STEPS - 1; i++) {
     const z = FOOT_Z - (i + 0.5) * GOING;
     const foot = nosing(z) + 0.05 - 0.04;
-    piece.add(box([-half + 0.012, foot, z - 0.018], [-half + 0.048, nosing(z) + railHeight - 0.03, z + 0.018]), wood);
+    piece.add(box([-half + 0.022, foot, z - 0.009], [-half + 0.038, nosing(z) + railHeight - 0.03, z + 0.009]), steel);
   }
   return piece.group;
 }
 
 /** The top of the stairs as seen from the floor above: an opening, the top treads going down south into the dark, a banister round it. */
 export function buildStairWell(m: Materials): Object3D {
-  const wood = m("T_wood");
-  const boards = m("T_crate");
-  const floor = m("T_floor");
+  const wood = m("TP_oak");
+  const boards = m("TP_paint_white");
+  const floor = m("TP_floor");
+  const steel = m("TP_black");
   const shadow = own("T_well_shadow", 0x2b1d14);
   const deep = own("T_well_tread", 0x3a2818);
   const dark = own("T_void", 0x0c0806);
@@ -211,59 +222,61 @@ export function buildStairWell(m: Materials): Object3D {
     .add(box([railX - 0.03, 0, lip - 0.08], [railX + 0.03, 0.06, railZ]), wood)
     .add(box([railX, 0, railZ - 0.03], [half + 0.05, 0.06, railZ + 0.03]), wood);
   for (let z = lip + 0.25; z < railZ - 0.15; z += 0.32) {
-    piece.add(box([railX - 0.018, 0.06, z - 0.018], [railX + 0.018, 0.9, z + 0.018]), wood);
+    piece.add(box([railX - 0.009, 0.06, z - 0.009], [railX + 0.009, 0.9, z + 0.009]), steel);
   }
   for (const x of [-0.25, 0, 0.25]) {
-    piece.add(box([x - 0.018, 0.06, railZ - 0.018], [x + 0.018, 0.9, railZ + 0.018]), wood);
+    piece.add(box([x - 0.009, 0.06, railZ - 0.009], [x + 0.009, 0.9, railZ + 0.009]), steel);
   }
   return piece.group;
 }
 
 /* ------------------------------------------------------------------------------------------------ beds */
 
-/** A plain single bed for a rented room, head to the north: a straw-tick mattress, a brown wool blanket and a pillow. */
+/**
+ * A single bed for a rented room, head to the north, modern since 2026-12-04: a velvet headboard, an oak frame, a
+ * linen duvet turned down over the pillow, and a knitted throw across the foot.
+ */
 export function buildBedPlain(m: Materials): Object3D {
-  const wood = m("T_wood");
-  const linen = soft(m, "T_linen_bed", 0xd9cfb6);
-  const tick = own("T_tick", 0xc4b088);
-  const blanket = own("T_wool_plain", 0x6b5c47);
-  const straw = soft(m, "T_straw", 0xb39a5e);
-  const bed = new Piece("Bed_Plain", true)
-    .add(box([-0.5, 0, -1.0], [0.5, 0.92, -0.92], { tile: 0.8 }), wood)
-    .add(box([-0.5, 0, 0.92], [0.5, 0.55, 1.0], { tile: 0.8 }), wood)
-    .add(box([-0.46, 0.1, -0.92], [0.46, 0.32, 0.92], { tile: 0.8 }), wood)
-    .add(box([-0.44, 0.32, -0.92], [0.44, 0.47, 0.9]), tick)
-    .add(box([-0.3, 0.47, -0.88], [0.3, 0.57, -0.58]), linen)
-    .add(box([-0.48, 0.28, -0.3], [0.48, 0.52, 0.9]), blanket)
-    .add(box([-0.48, 0.52, -0.34], [0.48, 0.54, -0.2]), blanket);
-  // A few wisps of straw poking out of the tick at the foot.
-  for (const [x, z, turn] of [[0.36, 0.86, 0.4], [0.4, 0.84, -0.3], [-0.38, 0.87, 0.2]]) {
-    bed.add(box([-0.006, -0.05, -0.004], [0.006, 0.05, 0.004]).rotateZ(turn).translate(x, 0.42, z), straw);
-  }
-  return bed.group;
+  const linen = m("TP_linen");
+  const duvet = m("TP_duvet");
+  const knit = m("TP_knit");
+  const oak = m("TP_oak");
+  return new Piece("Bed_Plain", true)
+    .add(box([-0.5, 0, -1.0], [0.5, 0.92, -0.92], { tile: 1 / 0.6 }), m("TP_velvet"))
+    .add(box([-0.46, 0, -0.92], [0.46, 0.05, 0.95]), m("TP_black"))
+    .add(box([-0.48, 0.05, -0.92], [0.48, 0.3, 1.0], { tile: 1 / 1.2 }), oak)
+    .add(box([-0.44, 0.3, -0.92], [0.44, 0.46, 0.96]), linen)
+    .add(box([-0.3, 0.46, -0.88], [0.3, 0.58, -0.6]), linen)
+    .add(box([-0.47, 0.28, -0.5], [0.47, 0.52, 0.97]), duvet)
+    .add(box([-0.46, 0.46, -0.58], [0.46, 0.55, -0.44]), duvet)
+    .add(box([-0.48, 0.52, 0.45], [0.48, 0.545, 0.8], { tile: 2 }), knit)
+    .add(box([-0.495, 0.25, 0.45], [-0.475, 0.545, 0.8], { tile: 2 }), knit)
+    .add(box([0.475, 0.25, 0.45], [0.495, 0.545, 0.8], { tile: 2 }), knit).group;
 }
 
-/** The Lantern's bed: wide, under a red cover with cushions, and a low canopy with its curtains gathered at the posts. */
+/**
+ * The Lantern's bed: wide, under a red velvet cover with cushions, on a slim black steel four-poster whose canopy has
+ * a short valance and its curtains gathered at the posts (2026-12-04: the old carved wood bed made modern).
+ */
 export function buildBedLantern(m: Materials): Object3D {
-  const wood = m("T_wood");
-  const linen = soft(m, "T_linen_bed", 0xd9cfb6);
+  const steel = m("TP_black");
+  const linen = m("TP_linen");
   const curtain = soft(m, "T_curtain", 0x6a2a24);
-  const red = own("T_lantern_red", 0x8e1c26);
+  const red = m("TP_velvet_red");
   const gold = own("T_cushion_gold", 0xc8962e);
   const plum = own("T_cushion_plum", 0x5a2446);
-  const brass = soft(m, "T_brass", 0xc29235);
+  const brass = m("TP_brass");
   const [hx, hz, top] = [0.7, 1.0, 1.84];
   const bed = new Piece("Bed_Lantern", true);
 
-  // Four posts carrying the canopy frame, a carved-high headboard and a low footboard.
-  for (const x of [-hx, hx - 0.08]) {
-    for (const z of [-hz, hz - 0.08]) bed.add(box([x, 0, z], [x + 0.08, top, z + 0.08], { swap: true }), wood);
+  // Four slim steel posts carrying the canopy frame, a tall velvet headboard and a low oak footrail.
+  for (const x of [-hx + 0.02, hx - 0.06]) {
+    for (const z of [-hz + 0.02, hz - 0.06]) bed.add(box([x, 0, z], [x + 0.04, top, z + 0.04]), steel);
   }
   bed
-    .add(box([-hx + 0.08, 0.2, -hz + 0.01], [hx - 0.08, 1.1, -hz + 0.07], { tile: 0.8 }), wood)
-    .add(box([-0.3, 1.1, -hz + 0.01], [0.3, 1.22, -hz + 0.07], { tile: 0.8 }), wood)
-    .add(box([-hx + 0.08, 0.2, hz - 0.07], [hx - 0.08, 0.55, hz - 0.01], { tile: 0.8 }), wood)
-    .add(box([-hx + 0.04, 0.15, -hz + 0.08], [hx - 0.04, 0.38, hz - 0.08], { tile: 0.8 }), wood)
+    .add(box([-hx + 0.08, 0.2, -hz + 0.01], [hx - 0.08, 1.15, -hz + 0.07], { tile: 1 / 0.6 }), red)
+    .add(box([-hx + 0.08, 0.2, hz - 0.07], [hx - 0.08, 0.4, hz - 0.01], { tile: 1 / 1.2 }), m("TP_oak"))
+    .add(box([-hx + 0.04, 0.15, -hz + 0.08], [hx - 0.04, 0.38, hz - 0.08], { tile: 1 / 1.2 }), m("TP_oak"))
     .add(box([-hx + 0.06, 0.38, -hz + 0.08], [hx - 0.06, 0.56, hz - 0.1]), linen);
   // The red cover over the lower two thirds, turned back at the top, hanging over the sides.
   bed
@@ -279,12 +292,12 @@ export function buildBedLantern(m: Materials): Object3D {
   cushion(0, 0, gold);
   cushion(0.36, -0.12, plum);
 
-  // The canopy: a rail round the top with a short valance, and the curtains gathered and tied at each post.
+  // The canopy: a steel rail round the top with a short valance, and the curtains gathered and tied at each post.
   bed
-    .add(box([-hx, top - 0.06, -hz], [hx, top, -hz + 0.08]), wood)
-    .add(box([-hx, top - 0.06, hz - 0.08], [hx, top, hz]), wood)
-    .add(box([-hx, top - 0.06, -hz], [-hx + 0.08, top, hz]), wood)
-    .add(box([hx - 0.08, top - 0.06, -hz], [hx, top, hz]), wood);
+    .add(box([-hx, top - 0.04, -hz], [hx, top, -hz + 0.04]), steel)
+    .add(box([-hx, top - 0.04, hz - 0.04], [hx, top, hz]), steel)
+    .add(box([-hx, top - 0.04, -hz], [-hx + 0.04, top, hz]), steel)
+    .add(box([hx - 0.04, top - 0.04, -hz], [hx, top, hz]), steel);
   bed
     .add(box([-hx, top - 0.2, hz - 0.005], [hx, top - 0.04, hz + 0.015]), curtain)
     .add(box([-hx - 0.015, top - 0.2, -hz], [-hx + 0.005, top - 0.04, hz]), curtain)
@@ -302,49 +315,52 @@ export function buildBedLantern(m: Materials): Object3D {
 
 /* ------------------------------------------------------------------------------------------------ small furniture */
 
-/** A small washstand: a basin of water, a copper jug, a folded towel on the shelf underneath. */
+/** A washstand made modern: an oak top on a black steel frame, a white basin with a black tap, towels on the shelf. */
 export function buildWashstand(m: Materials): Object3D {
-  const wood = m("T_wood");
-  const top = soft(m, "T_tabletop", 0x8a5a32);
+  const oak = m("TP_oak");
+  const steel = m("TP_black");
+  const porcelain = m("TP_porcelain");
   const stand = new Piece("Washstand", true)
-    .add(box([-0.3, 0.76, -0.225], [0.3, 0.8, 0.225], { tile: 0.8 }), top)
-    .add(box([-0.3, 0.8, -0.225], [0.3, 0.94, -0.2], { tile: 0.8 }), wood)
-    .add(box([-0.27, 0.16, -0.2], [0.27, 0.2, 0.2], { tile: 0.8 }), wood);
-  for (const x of [-0.28, 0.23]) {
-    for (const z of [-0.205, 0.155]) stand.add(box([x, 0, z], [x + 0.05, 0.76, z + 0.05], { swap: true }), wood);
+    .add(box([-0.3, 0.76, -0.225], [0.3, 0.8, 0.225], { tile: 1 / 1.2 }), oak)
+    .add(box([-0.3, 0.8, -0.225], [0.3, 0.94, -0.2]), m("TP_tile_wall"))
+    .add(box([-0.27, 0.16, -0.2], [0.27, 0.19, 0.2], { tile: 1 / 1.2 }), oak);
+  for (const x of [-0.28, 0.25]) {
+    for (const z of [-0.205, 0.175]) stand.add(box([x, 0, z], [x + 0.03, 0.76, z + 0.03]), steel);
   }
   stand
-    .add(turned([[0.07, 0], [0.13, 0.04], [0.16, 0.09], [0.145, 0.09], [0.11, 0.045], [0, 0.03]], 10).translate(-0.07, 0.8, 0.02), soft(m, "T_basin", 0xd8d2c0))
-    .add(new CylinderGeometry(0.135, 0.135, 0.01, 10).translate(-0.07, 0.86, 0.02), soft(m, "T_washwater", 0x7f9aa0))
-    .add(turned([[0.06, 0], [0.075, 0.08], [0.05, 0.18], [0.04, 0.22], [0.055, 0.26], [0, 0.26]], 8).translate(0.19, 0.8, -0.06), soft(m, "T_copper", 0xa8603a))
+    .add(turned([[0.0, 0], [0.1, 0.005], [0.14, 0.04], [0.15, 0.1], [0.135, 0.1], [0.12, 0.05], [0.08, 0.02], [0, 0.015]], 14).translate(-0.06, 0.8, 0.02), porcelain)
+    .add(new CylinderGeometry(0.12, 0.12, 0.008, 12).translate(-0.06, 0.86, 0.02), m("TP_water"))
+    .add(new CylinderGeometry(0.012, 0.012, 0.22, 8).translate(-0.06, 0.91, -0.17), steel)
+    .add(new CylinderGeometry(0.01, 0.01, 0.12, 8).rotateX(Math.PI / 2).translate(-0.06, 1.01, -0.11), steel)
+    .add(turned([[0.035, 0], [0.04, 0.12], [0.015, 0.16], [0.013, 0.2], [0, 0.2]], 8).translate(0.2, 0.8, -0.08), m("TP_glass_amber"))
     .add(box([0.13, 0.8, 0.1], [0.22, 0.83, 0.17]), own("T_soap", 0xe9dcae))
-    .add(box([-0.2, 0.2, -0.13], [0.12, 0.25, 0.14]), soft(m, "T_linen_bed", 0xd9cfb6))
-    .add(box([-0.19, 0.25, -0.12], [0.11, 0.3, 0.13]), soft(m, "T_towel_blue", 0x5d7590));
+    .add(box([-0.2, 0.19, -0.13], [0.12, 0.24, 0.14]), m("TP_towel_white"))
+    .add(box([-0.19, 0.24, -0.12], [0.11, 0.29, 0.13]), m("TP_towel_sage"));
   return stand.group;
 }
 
-/** A small bedside stand with a drawer and a candle in a dish (which makes its own light anchor). */
+/** A small oak bedside cabinet with a drawer and a brass knob, and a candle in a jar (which makes its own light anchor). */
 export function buildNightstand(m: Materials): Object3D {
   const stand = new Piece("Nightstand", true)
-    .add(box([-0.21, 0, -0.2], [0.21, 0.55, 0.2], { tile: 0.9 }), m("T_crate"))
-    .add(box([-0.225, 0.55, -0.215], [0.225, 0.6, 0.215]), soft(m, "T_tabletop", 0x8a5a32))
-    .add(box([-0.17, 0.36, 0.2], [0.17, 0.5, 0.215]), m("T_wood"))
-    .add(box([-0.025, 0.41, 0.215], [0.025, 0.45, 0.24]), m("T_iron"));
+    .add(box([-0.21, 0.08, -0.2], [0.21, 0.55, 0.2], { tile: 1 / 1.2 }), m("TP_oak"))
+    .add(box([-0.225, 0.55, -0.215], [0.225, 0.6, 0.215], { tile: 1 }), m("TP_walnut"))
+    .add(box([-0.17, 0.36, 0.2], [0.17, 0.5, 0.215], { tile: 1 / 1.2 }), m("TP_oak"))
+    .add(box([-0.02, 0.41, 0.215], [0.02, 0.45, 0.24]), m("TP_brass"));
+  for (const x of [-0.19, 0.16]) {
+    for (const z of [-0.18, 0.15]) stand.add(box([x, 0, z], [x + 0.03, 0.08, z + 0.03]), m("TP_black"));
+  }
   candle(stand.group, "Candle_Nightstand", new Vector3(0.05, 0.6, -0.03), m);
   return stand.group;
 }
 
-/** A plank chest with iron bands and a hasp, for the foot of a bed. */
+/** An ottoman for the foot of a bed: an oak box on black feet, its lid upholstered in channelled velvet. */
 export function buildChest(m: Materials): Object3D {
-  const iron = m("T_iron");
   const chest = new Piece("Chest", true)
-    .add(box([-0.42, 0, -0.23], [0.42, 0.46, 0.23], { tile: 0.9 }), m("T_crate"))
-    .add(box([-0.45, 0.46, -0.25], [0.45, 0.53, 0.25]), m("T_wood"));
-  for (const x of [-0.27, 0.27]) chest.add(box([x - 0.03, 0, -0.255], [x + 0.03, 0.54, 0.255]), iron);
-  chest
-    .add(box([-0.04, 0.3, 0.23], [0.04, 0.5, 0.255]), iron)
-    .add(box([-0.455, 0.3, -0.08], [-0.42, 0.34, 0.08]), iron)
-    .add(box([0.42, 0.3, -0.08], [0.455, 0.34, 0.08]), iron);
+    .add(box([-0.42, 0.06, -0.23], [0.42, 0.4, 0.23], { tile: 1 / 1.2 }), m("TP_oak"))
+    .add(box([-0.455, 0.4, -0.255], [0.455, 0.54, 0.255], { tile: 1 / 0.6 }), m("TP_velvet"));
+  for (const x of [-0.39, 0.35]) {
+    for (const z of [-0.2, 0.16]) chest.add(box([x, 0, z], [x + 0.04, 0.06, z + 0.04]), m("TP_black"));
+  }
   return chest.group;
 }
 
@@ -368,11 +384,14 @@ function crateParts(w: number, d: number, h: number): BufferGeometry[][] {
   return [body, battens];
 }
 
-/** Stacked crates and a couple of sacks: the Lantern's room before it's furnished. */
+/**
+ * Stacked boxes and a couple of laundry bags: the Lantern's room before it's furnished. Cardboard and parcel tape
+ * since the house went modern (2026-12-04), stacked as the crates were.
+ */
 export function buildCrates(m: Materials): Object3D {
-  const [planks, wood] = [m("T_crate"), m("T_wood")];
-  const burlap = soft(m, "T_burlap", 0xa88a5c);
-  const twine = soft(m, "T_twine", 0x5e4a2e);
+  const [planks, wood] = [m("TP_cardboard"), m("TP_tape")];
+  const burlap = m("TP_linen");
+  const twine = m("TP_black");
   const pile = new Piece("Crates", true);
   const place = (w: number, d: number, h: number, x: number, y: number, z: number, turn = 0) => {
     const [body, battens] = crateParts(w, d, h);
@@ -392,31 +411,32 @@ export function buildCrates(m: Materials): Object3D {
 
 /* ------------------------------------------------------------------------------------------------ doors */
 
-/** The leaf of an interior plank door, built round its hinge: it runs from x = 0 to 0.9 along z = 0, so turning it swings it. */
+/**
+ * The leaf of an interior door, built round its hinge: it runs from x = 0 to 0.9 along z = 0, so turning it swings it.
+ * A panelled door painted cream with brass hinges and a brass lever each side (2026-12-04: the plank door made modern).
+ */
 export function buildDoorPlain(m: Materials): Object3D {
-  const iron = m("T_iron");
-  const seam = own("T_plank_seam", 0x2e1d10);
+  const paint = m("TP_paint_white");
+  const brass = m("TP_brass");
   const [width, height] = [0.9, 2.1];
-  const door = new Piece("Door_Plain")
-    .add(box([0.01, 0.01, -0.025], [width - 0.01, height - 0.02, 0.025], { tile: 0.9, swap: true }), m("T_wood"));
-  for (const x of [0.3, 0.6]) door.add(box([x - 0.004, 0.03, 0.025], [x + 0.004, height - 0.04, 0.028]), seam);
-  // Ledges across the back, strap hinges on the front, a latch and handle each side.
-  for (const y of [0.38, 1.68]) {
-    door
-      .add(box([0.06, y - 0.06, -0.045], [width - 0.06, y + 0.06, -0.025], { tile: 0.9 }), m("T_wood"))
-      .add(box([0, y - 0.03, 0.025], [0.6, y + 0.03, 0.035]), iron)
-      .add(new CylinderGeometry(0.018, 0.018, 0.14, 6).translate(0, y, 0), iron);
+  const door = new Piece("Door_Plain").add(box([0.01, 0.01, -0.022], [width - 0.01, height - 0.02, 0.022]), paint);
+  // Four raised panels on each face, two over two.
+  for (const [a, b] of [[-0.03, -0.022], [0.022, 0.03]]) {
+    for (const [y0, y1] of [[0.16, 0.92], [1.1, 1.94]]) {
+      for (const [x0, x1] of [[0.11, 0.42], [0.48, 0.79]]) door.add(box([x0, y0, a], [x1, y1, b]), paint);
+    }
   }
+  for (const y of [0.38, 1.68]) door.add(new CylinderGeometry(0.018, 0.018, 0.12, 8).translate(0, y, 0), brass);
   door
-    .add(box([0.76, 0.95, 0.025], [0.82, 1.13, 0.035]), iron)
-    .add(box([0.775, 0.98, 0.035], [0.805, 1.07, 0.07]), iron)
-    .add(box([0.775, 0.98, -0.07], [0.805, 1.07, -0.045]), iron);
+    .add(box([0.78, 0.99, -0.04], [0.82, 1.05, 0.04]), brass)
+    .add(box([0.66, 1.0, 0.04], [0.8, 1.035, 0.07]), brass)
+    .add(box([0.66, 1.0, -0.07], [0.8, 1.035, -0.04]), brass);
   return door.group;
 }
 
-/** Jambs and a lintel for a 0.9 m doorway through a 0.2 m wall, centred on the opening. The door hinges at x = -0.45. */
+/** Painted jambs and head for a 0.9 m doorway through a 0.2 m wall, centred on the opening. The door hinges at x = -0.45. */
 export function buildDoorFrame(m: Materials): Object3D {
-  const wood = m("T_wood");
+  const wood = m("TP_paint_white");
   const [half, side, height, z] = [0.45, 0.1, 2.1, 0.12];
   return new Piece("Door_Frame")
     .add(box([-half - side, 0, -z], [-half, height, z], { swap: true }), wood)

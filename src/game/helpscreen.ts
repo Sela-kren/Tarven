@@ -16,8 +16,11 @@ export const HELP: readonly HelpSection[] = [
     title: "Keys",
     lines: [
       "WASD or arrows: move. Shift: run. E: use, serve, talk (the prompt says what).",
-      "< and >: camera view, top-down, third person or first person. In third and first person the mouse looks around (click the game to give it the mouse, Esc to free it).",
+      "Tap Shift twice while running and keep it held to sprint (not too drunk). Space: jump (a leap when running).",
+      "Hold E (or the left mouse button) to pour, ladle, scrub and wash up: the ring round the dot fills, and letting go early stops.",
+      "V (or < and >): swap between third person and first person. The mouse looks around (click the game to give it the mouse, Esc to free it).",
       "I: your own sheet. O: walk style. M: sound on or off. N: the AI narrator, if KoboldCpp is running. Esc: pause.",
+      "Tab: your phone, up or away (the night goes on, and you can still walk). Its camera (E or a click is the shutter), your camera roll and posting, the feed, DMs and going live. 1 to 9 pick on its screen, Esc goes back.",
       "On the character select: C to customize, Enter to start.",
     ],
   },
@@ -52,7 +55,7 @@ export const HELP: readonly HelpSection[] = [
   {
     title: "Esc, then Settings",
     lines: [
-      "Staff, Feed (posts, DMs, streams, sponsors), Knight, Guild, the Baron's debt, Trinkets and Side work all have a row here too.",
+      "Staff, Feed (posts, DMs, streams, sponsors; also on your phone, Tab), Knight, Guild, the Baron's debt, Trinkets and Side work all have a row here too.",
       "Revel nights get a row once the Revel Hall's built and she's ready for it.",
     ],
   },

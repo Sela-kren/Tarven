@@ -1,17 +1,20 @@
 /**
  * Tarven by day (TOWN_DAY.md): the market town she walks out into through her tavern's front door. It stands in the
- * same scene as the tavern, far enough off to the north that the camera never sees the two at once.
+ * same scene as the tavern, right outside it: since 2026-12-04 the game is played live, so the taproom's real
+ * doorway (threshold.ts) opens straight into her yard, with no fade between them. STREET_ORIGIN is worked out so the
+ * front of her tavern here is the taproom's north wall and its door is that doorway.
  *
  * It is laid out like a real small medieval market town: one high street running east to west, burgage plots
  * (narrow two-storey timber houses shoulder to shoulder, long yards behind) along its north side, the street
  * widening north into a stepped market place with the market cross at its heart, the chapel and its churchyard on
  * the market's north side, a lane from there up to the Baron's keep on its mound, the west gate where the road leaves
- * for Mara's fields, and the east road out to the quarry. Her tavern, the biggest building on the street, stands back
- * behind its own fenced front yard.
+ * for Mara's fields, and the east road out to the quarry. Her tavern, the biggest building on the street, stands on
+ * its south side behind its own fenced front yard, facing north across the street at the town; it's built round all
+ * the ground the house can ever cover (threshold.ts HOUSE_FOOTPRINT), so whatever she builds on later is inside it.
  *
- * The camera looks north from the south at 45 degrees, so every building faces south (toward it) and no building
- * stands south of ground she can walk on: the south side of the high street is the town's edge, low hedges and
- * kitchen gardens running down to the fields. Nothing tall ever comes between the camera and her.
+ * The rest of the south side is the town's edge, low hedges and kitchen gardens running down to the fields. The
+ * town was first laid out for a camera looking north from the south, so every other building faces south; a hill
+ * east of her tavern hides the tavern's upper floor (upstairs.ts, far off east in the same world).
  *
  * The map, north up, x east and z south in metres around STREET_ORIGIN (1 character = 1 m across, 1 row = 2 m down).
  * # building, = open ground she walks on, : her yard (. its path), + churchyard, ~ the keep's mound, W walls,
@@ -29,31 +32,43 @@
  *  -26     W                                 #CHAPEL===#######
  *  -24     W           back yards            #######===##WARM#
  *  -22     W                                 #######===#######
- *  -20     W                                 +++==++==========###### ############
- *  -18     W                       ##########+++==++==========###### ############
- *  -16     W                       ##COPPER##=================##BAKE #HER TAVERN#
- *  -14     W  ######---------------###BELL###==S1=========S2==###### ############
- *  -12     W  ############===######=b=============================== :::::..:::::######
- *  -10     W  #BARN###HS-C===#HS-A#================================= :::::..:::::##HS-B
- *   -8     W  ############===######=======S3=====O====X=====S4====== :::::..:::::######
- *   -6     W  ############===######================================= ::::yard::::######
+ *  -20     W                                 +++==++==========######
+ *  -18     W                       ##########+++==++==========######
+ *  -16     W                       ##COPPER##=================##BAKE
+ *  -14     W  ######---------------###BELL###==S1=========S2==###################
+ *  -12     W  ############===######=b===============================###################
+ *  -10     W  #BARN###HS-C===#HS-A#=================================#TOWNHOUSES####HS-B
+ *   -8     W  ############===######=======S3=====O====X=====S4======###################
+ *   -6     W  ############===######=================================###################
  *   -4   GGGG========================================================================
  *   -2 --GGGG========================================================================----
  *    0 --GGGG==============================HIGH STREET===============================----
  *    2   GGGG========================================================================
- *    4 """W""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
- *    6 """W""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+ *    4 """W""""""""""""""""""""""""""""""""""""""""""""""""""""""""|||||||.|||||||"""""""
+ *    6 """W"""""""""""""""""""""""""""""""""""""""""""""""""""""""":::::yard::::::"""""""
+ *    8 """W"""""""""""""""""""""""""""""""""""""""""""""""""""""""":::::::.:::::::"""""""
+ *   10                                                        ############D################
+ *   12                                                        #############################
+ *   14                                                        #############################
+ *   16                                                        #############################
+ *   18                                                        #######HER TAVERN############
+ *   20                                                        #############################
+ *   22                                                        #############################
+ *   24                                                        #############################
+ *   26                                                        #############################
  *
  * Walkable: the high street x[-35,37] z[-4,4.5]; the alley x[-22.5,-20] z[-12,-4]; the market place x[-14,19.5]
  * z[-11,-4] and x[-4,13.5] z[-16,-11]; the Warm House forecourt x[6.5,13.5] z[-19,-16]; the chapel path
- * x[-0.9,0.9] z[-19,-16]; the lane to the keep x[3.5,6.5] z[-30,-16]; her yard x[20,32] z[-11,-4]. Everything else
- * inside the town's bounds is blocked (see OPEN), so she never wanders behind the houses where they'd hide her.
+ * x[-0.9,0.9] z[-19,-16]; the lane to the keep x[3.5,6.5] z[-30,-16]; her yard x[19,33] z[4.5,10], through the gate
+ * in its fence. Everything else inside the town's bounds is blocked (see OPEN), so she never wanders behind the
+ * houses where they'd hide her. Her front door (D) leads on into the taproom.
  *
  * What each place does lives with the game (game.ts `useStreet`); this module only knows where things are.
  */
 import {
   BoxGeometry,
   Box3,
+  BufferGeometry,
   ConeGeometry,
   CylinderGeometry,
   Group,
@@ -62,15 +77,45 @@ import {
   Object3D,
   PlaneGeometry,
   SphereGeometry,
+  Float32BufferAttribute,
   Vector3,
 } from "three";
 import type { Rect, Vec2 } from "./collision";
 import type { TownActivity } from "./townsfolk";
 import { GrassField, grassGroundMaterial, plantGrass } from "./grass";
 import { solidRetroMaterial } from "./retro";
+import { clipOut, FRONT_DOOR, FRONT_WINDOW, HOUSE_FOOTPRINT } from "./threshold";
+import { UPSTAIRS_ORIGIN } from "./upstairs";
 
-/** Where the town's middle stands in the world: far north of the tavern, out of its camera's reach. */
-export const STREET_ORIGIN = new Vector3(0, 0, -70);
+/**
+ * Her tavern's door, in the middle of its front, in street coordinates: where the taproom's doorway (threshold.ts
+ * FRONT_DOOR) comes out on the street side.
+ */
+export const TAVERN_DOOR = { x: 26, z: 10 };
+
+/**
+ * Where the town's middle stands in the world: north of the tavern, placed so the street's tavern front is the
+ * taproom's north wall (its outer face) and the street's tavern door is the taproom's front doorway.
+ */
+export const STREET_ORIGIN = new Vector3(FRONT_DOOR.x - TAVERN_DOOR.x, 0, FRONT_DOOR.outerZ - TAVERN_DOOR.z);
+
+/** The ground her house can ever cover (threshold.ts), in street coordinates: kept clear, her tavern built round it. */
+const HOUSE: Rect = {
+  minX: HOUSE_FOOTPRINT.minX - STREET_ORIGIN.x,
+  maxX: HOUSE_FOOTPRINT.maxX - STREET_ORIGIN.x,
+  minZ: HOUSE_FOOTPRINT.minZ - STREET_ORIGIN.z,
+  maxZ: HOUSE_FOOTPRINT.maxZ - STREET_ORIGIN.z,
+};
+/**
+ * The middle of the tavern's upper floor (upstairs.ts builds it round UPSTAIRS_ORIGIN, x -13.8 to 7.8 and z -2.8 to 5
+ * in the building's frame), in street coordinates: a hill stands over it, so the town never sees it.
+ */
+const UPSTAIRS_HILL = { x: UPSTAIRS_ORIGIN.x - 3 - STREET_ORIGIN.x, z: UPSTAIRS_ORIGIN.z + 1.1 - STREET_ORIGIN.z };
+/** How far out from the house her tavern's walls stand, and how thick they are. */
+const SHELL_GAP = 0.02;
+const SHELL_WALL = 0.12;
+/** The outer face of her tavern's front, a hair proud of the taproom's own wall so the two never flicker. */
+export const TAVERN_FRONT_Z = HOUSE.minZ - SHELL_GAP - SHELL_WALL;
 
 /** The places she can walk up to and use. */
 export type StreetPlace =
@@ -92,7 +137,7 @@ export interface Street {
   colliders: Rect[];
   /** Where she comes out of the tavern's door, in her front yard. */
   spawn: Vector3;
-  /** Which way she faces coming out: south, away from the door and toward the camera (0 = north). */
+  /** Which way she faces coming out: north, away from the door and toward the high street (0 = north). */
   spawnHeading: number;
   spots: StreetSpot[];
   /** How far the follow camera may go, in the world. */
@@ -117,18 +162,23 @@ const OPEN: Rect[] = [
   rect(6.5, 13.5, -19, -16), // in front of the Warm House
   rect(-0.9, 0.9, -19, -16), // the path through the churchyard to the chapel door
   rect(3.5, 6.5, -30, -16), // the lane up to the keep
-  rect(20, 32, -11, -4), // her front yard
+  rect(19, 33, 4.5, TAVERN_DOOR.z), // her front yard, from the high street to her door
 ];
 
 /** The town's walkable bounds: the box round all the open ground. */
-const BOUNDS = rect(-35, 37, -30, 4.5);
+const BOUNDS = rect(-35, 37, -30, TAVERN_DOOR.z);
 
 /** Her yard, and the part of it kept empty for things she adds later (benches, a sign, a stall, a garden). */
-const YARD = rect(20, 32, -11, -4);
-/** The yard's gate onto the high street, a gap in the picket fence. */
+const YARD = rect(19, 33, 4.5, TAVERN_FRONT_Z);
+/** The picket fence along the yard's front, and its gate onto the high street, a gap in the fence. */
+const YARD_FENCE_Z = 5;
 const YARD_GATE = { minX: 24.8, maxX: 27.2 };
-/** Her tavern's door, in the middle of its front. */
-export const TAVERN_DOOR = { x: 26, z: -11 };
+
+/**
+ * Just outside her yard's gate, on the high street, in the world: where her guests come from and go back to, so they
+ * walk in through the yard rather than appearing on the doorstep (game.ts ENTRANCE).
+ */
+export const TAVERN_GATE: Vec2 = { x: TAVERN_DOOR.x + STREET_ORIGIN.x, z: YARD_FENCE_Z - 0.8 + STREET_ORIGIN.z };
 
 /**
  * The buildings: where each stands (its middle across, its front line), its footprint and height (the kit pieces'
@@ -147,7 +197,7 @@ interface Plot {
 }
 
 const BUILDINGS: Record<
-  "ciderBarn" | "houseC" | "houseA" | "copperBell" | "chapel" | "warmHouse" | "bakehouse" | "tavern" | "houseB",
+  "ciderBarn" | "houseC" | "houseA" | "copperBell" | "chapel" | "warmHouse" | "bakehouse" | "townhouses" | "houseB",
   Plot
 > = {
   ciderBarn: { x: -31.75, front: -4, w: 6.5, d: 9.4, h: 6.2 },
@@ -157,7 +207,8 @@ const BUILDINGS: Record<
   chapel: { x: 0, front: -19, w: 7, d: 11, h: 7 },
   warmHouse: { x: 10, front: -19, w: 7, d: 7, h: 7.5 },
   bakehouse: { x: 16.5, front: -11, w: 6, d: 8.6, h: 6.8 },
-  tavern: { x: TAVERN_DOOR.x, front: TAVERN_DOOR.z, w: 12, d: 8, h: 9 },
+  // A row of townhouses where her tavern stood before it moved across the street (2026-12-04).
+  townhouses: { x: 26, front: -4, w: 12.8, d: 9.9, h: 10.3 },
   houseB: { x: 35.5, front: -4, w: 6, d: 8, h: 7.2 },
 };
 
@@ -200,6 +251,11 @@ const COLORS = {
   lampGlow: 0x9fe6ff,
   poster: 0xe0b040,
   hay: 0xd2b25a,
+  // Her tavern's front as a modern pub's (2026-12-04): the pub's green paint, black steel, slate, brass.
+  pubGreen: 0x2e4a3c,
+  steel: 0x232326,
+  slate: 0x3c4044,
+  brass: 0xc79a4c,
 };
 
 /** Fixed numbers, so the town looks the same every time it's built. */
@@ -407,7 +463,6 @@ export function buildStreet(kit: Object3D | null = null): Street {
   buildGround(b, rand);
   buildHighStreetRow(b);
   buildMarket(b);
-  buildTavernAndYard(b);
   buildKeep(b);
   buildEdges(b);
 
@@ -418,6 +473,12 @@ export function buildStreet(kit: Object3D | null = null): Street {
   b.block(maxX + 1, (minZ + maxZ) / 2, 2, maxZ - minZ + 4);
   b.block((minX + maxX) / 2, minZ - 1, maxX - minX + 4, 2);
   b.block((minX + maxX) / 2, maxZ + 1, maxX - minX + 4, 2);
+  // Nothing of the town's stands where the house does: inside it, the taproom's own walls count (threshold.ts).
+  // Her tavern's walls go round it after, so they stay.
+  const town = clipOut(b.colliders, HOUSE);
+  b.colliders.length = 0;
+  b.colliders.push(...town);
+  buildTavernAndYard(b);
 
   const grass = addGrass(b.root, rand);
 
@@ -428,7 +489,8 @@ export function buildStreet(kit: Object3D | null = null): Street {
   const at = (x: number, z: number) => new Vector3(x + o.x, 0, z + o.z);
   const { ciderBarn, copperBell, chapel, warmHouse, bakehouse } = BUILDINGS;
   const spots: StreetSpot[] = [
-    { place: "home", label: "Go back inside your tavern", at: at(TAVERN_DOOR.x, TAVERN_DOOR.z + 0.6), range: 1.3 },
+    // Her doorstep. She walks in through the door (threshold.ts); the spot marks where her yard meets it.
+    { place: "home", label: "Go back inside your tavern", at: at(TAVERN_DOOR.x, TAVERN_DOOR.z - 0.6), range: 1.3 },
     { place: "ciderbarn", label: "Look in at Hollin's Cider Barn", at: at(ciderBarn.x, ciderBarn.front + 0.7), range: 1.6 },
     { place: "copperbell", label: "Look in at the Copper Bell", at: at(copperBell.x, copperBell.front + 0.7), range: 1.4 },
     { place: "board", label: "Read the notice board", at: at(-12.3, -9.7), range: 1.2 },
@@ -482,7 +544,7 @@ export function buildStreet(kit: Object3D | null = null): Street {
   // the back lane's gate at the end of the alley, and the two roads out of town. Never her tavern's.
   const door = (x: number, z: number) => ({ x: x + o.x, z: z + o.z });
   const doors = [
-    ...[ciderBarn, BUILDINGS.houseC, BUILDINGS.houseA, copperBell, chapel, warmHouse, bakehouse, BUILDINGS.houseB].map((h) =>
+    ...[ciderBarn, BUILDINGS.houseC, BUILDINGS.houseA, copperBell, chapel, warmHouse, bakehouse, BUILDINGS.townhouses, BUILDINGS.houseB].map((h) =>
       door(h.x, h.front + 0.45),
     ),
     door(KEEP.x, KEEP.front + 1.45),
@@ -498,24 +560,29 @@ export function buildStreet(kit: Object3D | null = null): Street {
     doors,
     walkable: { minX: BOUNDS.minX + o.x, maxX: BOUNDS.maxX + o.x, minZ: BOUNDS.minZ + o.z, maxZ: BOUNDS.maxZ + o.z },
     grass,
-    spawn: at(TAVERN_DOOR.x, TAVERN_DOOR.z + 1.1),
-    spawnHeading: Math.PI,
+    spawn: at(TAVERN_DOOR.x, TAVERN_DOOR.z - 1.1),
+    spawnHeading: 0,
     spots,
     // The camera follows her over the whole town but stops short of its ends, so the scenery past the gate, the
     // quarry road, the keep's hill and the gardens always fills the edges of the shot. At the ends she walks out to
     // the edge of the frame instead.
-    cameraLimits: { minX: o.x - 28, maxX: o.x + 29.5, minZ: o.z - 29, maxZ: o.z + 0.5 },
+    cameraLimits: { minX: o.x - 28, maxX: o.x + 29.5, minZ: o.z - 29, maxZ: o.z + TAVERN_DOOR.z - 0.5 },
   };
 }
 
 /** The grass, the hills behind the keep, the roads, the market's cobbles, the lanes and paths. */
 function buildGround(b: Builder, rand: () => number): void {
-  // Painted in the grass's own colour patches (grass.ts), so the blades and the ground under them read as one.
-  const ground = new Mesh(new PlaneGeometry(150, 110), grassGroundMaterial());
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, 0, -20);
-  ground.receiveShadow = true;
-  b.root.add(ground);
+  // Painted in the grass's own colour patches (grass.ts), so the blades and the ground under them read as one. None
+  // under the house, whose floors are at the same height, and none as far east as the tavern's upper floor
+  // (upstairs.ts), which stands at ground level far off that way, inside the hill there.
+  const groundMaterial = grassGroundMaterial();
+  for (const r of clipOut([rect(-75, 70, -75, 35)], HOUSE)) {
+    const ground = new Mesh(new PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set((r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
+    ground.receiveShadow = true;
+    b.root.add(ground);
+  }
   // The high street's cobbles between the house fronts and the south verge, and the dirt road on out of town both ways.
   b.patch(rect(-35, 37, -4, 2.6), COLORS.road);
   b.patch(rect(-62, -35, -2, 2), COLORS.dirt);
@@ -525,7 +592,7 @@ function buildGround(b: Builder, rand: () => number): void {
   // The back lane behind the west plots, through the alley's gate (seen over the roofs, not walked).
   b.patch(rect(-28.5, -14, -14.5, -12.3), COLORS.dirt);
   // The path from her door to her gate across the yard.
-  b.patch(rect(TAVERN_DOOR.x - 0.7, TAVERN_DOOR.x + 0.7, YARD.minZ, YARD.maxZ), COLORS.dirt, 0.045);
+  b.patch(rect(TAVERN_DOOR.x - 0.7, TAVERN_DOOR.x + 0.7, YARD.minZ, TAVERN_DOOR.z), COLORS.dirt, 0.045);
   // A few darker cobbles, so the street and the market read as stone.
   const paved = [rect(-35, 37, -4, 2.6), OPEN[2], OPEN[3], OPEN[6]];
   for (let i = 0; i < 320; i++) {
@@ -534,7 +601,9 @@ function buildGround(b: Builder, rand: () => number): void {
     b.box(x, 0.06, z, 0.25 + rand() * 0.2, 0.03, 0.2 + rand() * 0.15, COLORS.cobble);
   }
   // The hills the keep's mound rises out of, closing the view to the north.
-  for (const [x, z, radius, height] of [[-30, -54, 20, 9], [8, -60, 26, 14], [42, -54, 22, 10], [-55, -40, 16, 7]]) {
+  // The last, east of her tavern, is round the tavern's upper floor, far off in the same world (upstairs.ts), so it's
+  // never seen from the street; seen from up there, a hill's inside isn't drawn.
+  for (const [x, z, radius, height] of [[-30, -54, 20, 9], [8, -60, 26, 14], [42, -54, 22, 10], [-55, -40, 16, 7], [UPSTAIRS_HILL.x, UPSTAIRS_HILL.z, 27, 15]]) {
     const hill = new Mesh(new ConeGeometry(radius, height, 9), b.material(COLORS.hill));
     hill.position.set(x, height / 2 - 0.2, z);
     hill.scale.z = 0.6;
@@ -562,6 +631,11 @@ function buildHighStreetRow(b: Builder): void {
   for (const [id, house, wall, roof] of houses) {
     if (!b.piece(id, house.x, 0, { frontAt: house.front, solid: [house.w, house.d] })) b.building(house, wall, roof);
     b.piece("planter", house.x + 1.9, house.front + 0.3, { scale: 0.8 });
+  }
+  // Where her tavern stood until it moved across the street (2026-12-04): a row of townhouses.
+  const { townhouses } = BUILDINGS;
+  if (!b.piece("townhouses", townhouses.x, 0, { scale: 0.9, frontAt: townhouses.front, solid: [townhouses.w, townhouses.d] })) {
+    b.building(townhouses, COLORS.plaster, COLORS.roofRed);
   }
   // The alley between houseC and houseA ends at the back lane's gate.
   b.box(-21.25, 0.6, -12, 2.5, 1.2, 0.1, COLORS.timber);
@@ -646,33 +720,147 @@ function buildMarket(b: Builder): void {
   b.piece("milkCans", 13.6, -7.5, { turn: 0.4 });
 }
 
-/** Her tavern, the biggest building on the street, set back behind her own fenced front yard. */
+/** Her tavern's walls up to the eaves (two storeys: the rooms are upstairs), its roof's rise and how far it overhangs. */
+const TAVERN_EAVES = 6.6;
+const TAVERN_ROOF_RISE = 5.5;
+const TAVERN_ROOF_OVERHANG = 0.5;
+
+/**
+ * Her tavern, the biggest building on the street, behind her own fenced front yard: walls round all the ground the
+ * house can ever cover (HOUSE), its front a hair proud of the taproom's own north wall, and its door cut where the
+ * taproom's doorway is (threshold.ts), so she walks straight through it. No door hangs here: the taproom's own door
+ * swings in the opening. Built from boxes in the town's colours, as the other stand-ins are: the kit's tavern is a
+ * 12 m house, and this one is 28 m across.
+ */
 function buildTavernAndYard(b: Builder): void {
-  const { tavern } = BUILDINGS;
-  if (!b.piece("tavern", tavern.x, 0, { frontAt: tavern.front, solid: [tavern.w, tavern.d] })) {
-    b.building(tavern, COLORS.plaster, COLORS.roofThatch);
-    // Its sign on a bracket over the door.
-    b.box(tavern.x + 0.9, 3.1, tavern.front + 0.5, 0.08, 0.08, 1, COLORS.timber);
-    b.box(tavern.x + 0.9, 2.65, tavern.front + 0.9, 0.06, 0.7, 0.9, COLORS.copper);
+  const front = TAVERN_FRONT_Z;
+  const west = HOUSE.minX - SHELL_GAP - SHELL_WALL;
+  const east = HOUSE.maxX + SHELL_GAP + SHELL_WALL;
+  const back = HOUSE.maxZ + SHELL_GAP + SHELL_WALL;
+  const [width, depth] = [east - west, back - front];
+  const [midX, midZ] = [(west + east) / 2, (front + back) / 2];
+  const doorWidth = FRONT_DOOR.maxX - FRONT_DOOR.minX;
+  const door = { minX: TAVERN_DOOR.x - doorWidth / 2, maxX: TAVERN_DOOR.x + doorWidth / 2, height: FRONT_DOOR.height };
+  const eaves = TAVERN_EAVES;
+  const skin = front + SHELL_WALL / 2;
+
+  // The taproom's window (threshold.ts FRONT_WINDOW), in street coordinates: the front is cut through for it too,
+  // so the street is seen from the taproom and the taproom from the street.
+  const win = {
+    minX: FRONT_WINDOW.minX - STREET_ORIGIN.x, maxX: FRONT_WINDOW.maxX - STREET_ORIGIN.x,
+    minY: FRONT_WINDOW.minY, maxY: FRONT_WINDOW.maxY,
+  };
+  const winMid = (win.minX + win.maxX) / 2;
+  const winW = win.maxX - win.minX;
+
+  // The walls, the front in pieces round the doorway and the window. They block from outside (the west piece as one,
+  // window and all); inside, the taproom's do.
+  b.box((west + win.minX) / 2, eaves / 2, skin, win.minX - west, eaves, SHELL_WALL, COLORS.plaster);
+  b.box(winMid, win.minY / 2, skin, winW, win.minY, SHELL_WALL, COLORS.plaster);
+  b.box(winMid, (win.maxY + eaves) / 2, skin, winW, eaves - win.maxY, SHELL_WALL, COLORS.plaster);
+  b.box((win.maxX + door.minX) / 2, eaves / 2, skin, door.minX - win.maxX, eaves, SHELL_WALL, COLORS.plaster);
+  b.block((west + door.minX) / 2, skin, door.minX - west, SHELL_WALL);
+  b.box((door.maxX + east) / 2, eaves / 2, skin, east - door.maxX, eaves, SHELL_WALL, COLORS.plaster, true);
+  b.box(TAVERN_DOOR.x, (door.height + eaves) / 2, skin, doorWidth, eaves - door.height, SHELL_WALL, COLORS.plaster);
+  b.box(west + SHELL_WALL / 2, eaves / 2, midZ, SHELL_WALL, eaves, depth, COLORS.plaster, true);
+  b.box(east - SHELL_WALL / 2, eaves / 2, midZ, SHELL_WALL, eaves, depth, COLORS.plaster, true);
+  b.box(midX, eaves / 2, back - SHELL_WALL / 2, width, eaves, SHELL_WALL, COLORS.plaster, true);
+
+  // A stone plinth along the front, a timber frame (corner and storey posts, a band at each floor), and windows.
+  for (const [from, to] of [[west, door.minX - 0.2], [door.maxX + 0.2, east]]) {
+    b.box((from + to) / 2, 0.35, front - 0.03, to - from, 0.7, 0.06, COLORS.stone);
   }
+  // (The post that stood where the taproom's window is now stands just west of it.)
+  for (const x of [west + 0.11, 18.7, 21.7, 29.6, 33.4, 37.3, east - 0.11]) b.box(x, eaves / 2, front - 0.04, 0.22, eaves, 0.08, COLORS.timber);
+  for (const y of [3.3, eaves - 0.1]) b.box(midX, y, front - 0.05, width, 0.2, 0.1, COLORS.timber);
+  const windows: [number[], number, number, number][] = [
+    [[16.6, 20.5, 31.5, 35.3, 39.4], 1.75, 1, 1.2],
+    [[16.6, 20.5, 24.1, 27.9, 31.5, 35.3, 39.4], 4.95, 0.9, 1.1],
+  ];
+  for (const [xs, y, w, h] of windows) {
+    for (const x of xs) {
+      b.box(x, y, front - 0.05, w, h, 0.1, COLORS.window);
+      b.box(x, y - h / 2 - 0.05, front - 0.1, w + 0.2, 0.08, 0.2, COLORS.timber);
+    }
+  }
+  // The taproom's window as the pub's front shows it (2026-12-04): a black steel frame round the opening, a slate
+  // sill, and a planter of herbs on it. The glass and its bars are the taproom's (world.glb's Window).
+  const frame = 0.07;
+  for (const x of [win.minX - frame / 2, win.maxX + frame / 2]) {
+    b.box(x, (win.minY + win.maxY) / 2, front - 0.02, frame, win.maxY - win.minY + 2 * frame, 0.05, COLORS.steel);
+  }
+  b.box(winMid, win.maxY + frame / 2, front - 0.02, winW, frame, 0.05, COLORS.steel);
+  b.box(winMid, win.minY - 0.03, front - 0.09, winW + 0.24, 0.06, 0.2, COLORS.slate);
+  b.box(winMid, win.minY - 0.16, front - 0.22, winW - 0.1, 0.2, 0.18, COLORS.steel);
+  for (let k = 0; k < 5; k++) b.box(win.minX + 0.18 + k * 0.21, win.minY + 0.02, front - 0.22, 0.16, 0.18 + (k % 2) * 0.08, 0.12, COLORS.leaves);
+  // The doorway's surround in the pub's green paint, standing out from the wall round the opening, not in it, and a
+  // painted fascia over the door and the window, as a pub front has.
+  for (const x of [door.minX - 0.09, door.maxX + 0.09]) b.box(x, (door.height + 0.2) / 2, front - 0.06, 0.18, door.height + 0.2, 0.12, COLORS.pubGreen);
+  b.box(TAVERN_DOOR.x, door.height + 0.1, front - 0.06, doorWidth + 0.36, 0.2, 0.12, COLORS.pubGreen);
+  const fascia = { minX: win.minX - 0.35, maxX: door.maxX + 0.35, y: 2.95 };
+  b.box((fascia.minX + fascia.maxX) / 2, fascia.y, front - 0.07, fascia.maxX - fascia.minX, 0.5, 0.08, COLORS.pubGreen);
+  b.box((fascia.minX + fascia.maxX) / 2, fascia.y - 0.17, front - 0.115, fascia.maxX - fascia.minX - 0.2, 0.025, 0.01, COLORS.brass);
+  b.box((fascia.minX + fascia.maxX) / 2, fascia.y + 0.17, front - 0.115, fascia.maxX - fascia.minX - 0.2, 0.025, 0.01, COLORS.brass);
+  // Its sign on a bracket west of the door (Wren's red lantern hangs east of it, storyprops.ts).
+  b.box(door.minX - 1.2, 3.0, front - 0.5, 0.08, 0.08, 1, COLORS.timber);
+  b.box(door.minX - 1.2, 2.55, front - 0.9, 0.06, 0.7, 0.9, COLORS.copper);
+
+  // The thatch, ridged along the street, with the plaster gables under its ends (out to the eaves, so no gap shows).
+  const thatch = new Mesh(
+    ridgeRoof(width + 2 * TAVERN_ROOF_OVERHANG, depth + 2 * TAVERN_ROOF_OVERHANG, TAVERN_ROOF_RISE),
+    b.material(COLORS.roofThatch),
+  );
+  thatch.position.set(midX, eaves, midZ);
+  for (const [x, onWest] of [[west, true], [east, false]] as const) {
+    const gable = new Mesh(gableEnd(depth + 2 * TAVERN_ROOF_OVERHANG, TAVERN_ROOF_RISE, onWest), b.material(COLORS.plaster));
+    gable.position.set(x, eaves, midZ);
+    b.root.add(gable);
+  }
+  thatch.castShadow = thatch.receiveShadow = true;
+  b.root.add(thatch);
+  // The chimney over the hearth (the taproom's west wall), from the loft up through the thatch.
+  b.box(20, 9.75, 14.9, 1.2, 6.5, 1.4, COLORS.stoneDark);
+
   // The picket fence along the street, with the gap for the gate, and its two posts.
-  const front = YARD.maxZ;
+  const fence = YARD_FENCE_Z;
   for (const [from, to] of [[YARD.minX - 0.4, YARD_GATE.minX], [YARD_GATE.maxX, YARD.maxX + 0.4]]) {
-    b.block((from + to) / 2, front, to - from, 0.24);
+    b.block((from + to) / 2, fence, to - from, 0.24);
     const half = (to - from) / 2;
     for (const x of [from + half / 2, to - half / 2]) {
-      if (!b.piece("picket", x, front, { scale: half / 3.08 })) b.box(x, 0.4, front, half, 0.8, 0.06, COLORS.plasterWhite);
+      if (!b.piece("picket", x, fence, { scale: half / 3.08 })) b.box(x, 0.4, fence, half, 0.8, 0.06, COLORS.plasterWhite);
     }
   }
-  for (const x of [YARD_GATE.minX, YARD_GATE.maxX]) b.box(x, 0.6, front, 0.16, 1.2, 0.16, COLORS.timber, true);
-  // A low hedge down the side toward the market.
-  b.block(YARD.minX - 0.25, (YARD.minZ + YARD.maxZ) / 2, 0.5, YARD.maxZ - YARD.minZ);
-  for (const z of [-9.85, -7.55, -5.25]) {
-    if (!b.piece("hedge", YARD.minX - 0.25, z, { scale: 0.72, turn: Math.PI / 2 })) {
-      b.box(YARD.minX - 0.25, 0.45, z, 0.6, 0.9, 2.3, COLORS.hedge);
+  for (const x of [YARD_GATE.minX, YARD_GATE.maxX]) b.box(x, 0.6, fence, 0.16, 1.2, 0.16, COLORS.timber, true);
+  // Low hedges down both sides, from the fence to the tavern's front.
+  for (const x of [YARD.minX - 0.25, YARD.maxX + 0.25]) {
+    b.block(x, (fence + front) / 2, 0.5, front - fence);
+    for (const z of [6.35, 8.6]) {
+      if (!b.piece("hedge", x, z, { scale: 0.72, turn: Math.PI / 2 })) b.box(x, 0.45, z, 0.6, 0.9, 2.3, COLORS.hedge);
     }
   }
-  // The rest of the yard, x[20,32] z[-10.4,-4.3] beside the path, is kept empty: reserved for later.
+  // The rest of the yard, either side of the path from the gate to the door, is kept empty: reserved for later.
+}
+
+/** A ridged roof's two slopes and its underside: the ridge along x, `w` long and `d` deep, its eaves at y = 0. */
+function ridgeRoof(w: number, d: number, rise: number): BufferGeometry {
+  const [x, z] = [w / 2, d / 2];
+  const [a, b, c, e, f, g] = [[-x, 0, -z], [x, 0, -z], [-x, 0, z], [x, 0, z], [-x, rise, 0], [x, rise, 0]];
+  // Each triangle wound to face out: the north slope, the south slope, the underside.
+  return flatGeometry([a, g, b, a, f, g, c, e, g, c, g, f, a, b, e, a, e, c]);
+}
+
+/** The triangle of wall under a ridged roof's end, `d` deep and `rise` high, facing west or east. */
+function gableEnd(d: number, rise: number, facingWest: boolean): BufferGeometry {
+  const z = d / 2;
+  return flatGeometry(facingWest ? [[0, 0, -z], [0, 0, z], [0, rise, 0]] : [[0, 0, -z], [0, rise, 0], [0, 0, z]]);
+}
+
+/** Triangles from their corners, each its own flat face. */
+function flatGeometry(points: number[][]): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(points.flat(), 3));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /** The Baron's keep on its mound at the top of the lane, the garrison walls either side, the relay stone on top. */
@@ -725,7 +913,7 @@ function buildEdges(b: Builder): void {
   // East: the quarry road out between the pines and the rocks, and a signpost at the edge of town.
   b.box(38.2, 1, -3.1, 0.14, 2, 0.14, COLORS.timber);
   b.box(38.7, 1.8, -3.1, 1, 0.28, 0.06, COLORS.board);
-  for (const [tx, tz] of [[41, -8], [45, -11], [47, 7], [42.5, 9], [52, -6], [50, 12]]) b.tree("pineTree", tx, tz, 1, false);
+  for (const [tx, tz] of [[41, -8], [45, -11], [47, 7], [44.5, 7.5], [52, -6], [50, 12]]) b.tree("pineTree", tx, tz, 1, false);
   for (const [rx, rz, rs] of [[44, -4.5, 1.4], [49, -5.5, 1], [47, 4.5, 1.2]]) {
     const rock = b.box(rx, rs / 2, rz, rs * 1.4, rs, rs, COLORS.stoneDark);
     rock.rotation.y = rx;
@@ -744,8 +932,8 @@ function buildEdges(b: Builder): void {
 
   // The town's south edge: a low hedge, then the plots' kitchen gardens running down to the fields. Nothing here is
   // taller than the camera's line down to her, so it never hides her.
-  b.box(1, 0.3, 5, 74, 0.6, 0.5, COLORS.hedge);
-  for (const x of [-25, -7, 9, 27]) b.piece("railFence", x, 8.5, { turn: Math.PI / 2 });
+  for (const [from, to] of [[-36, YARD.minX - 0.4], [YARD.maxX + 0.4, 38]]) b.box((from + to) / 2, 0.3, 5, to - from, 0.6, 0.5, COLORS.hedge);
+  for (const x of [-25, -7, 9]) b.piece("railFence", x, 8.5, { turn: Math.PI / 2 });
   b.piece("coop", -18, 9.5, { turn: Math.PI });
   b.piece("chicken", -16.4, 7.4, { turn: 0.3 });
   b.piece("chicken", -19.8, 7.6, { turn: 2.1 });
@@ -754,10 +942,10 @@ function buildEdges(b: Builder): void {
   b.piece("pumpkins", -4, 8);
   b.piece("hayBales", -10, 10.5);
   b.piece("wheelbarrow", 12, 7.6, { turn: 1.2 });
-  b.piece("scarecrow", 20, 9.5, { turn: Math.PI });
+  b.piece("scarecrow", 45.5, 10.5, { turn: Math.PI });
   b.piece("hayWagon", -29, 9.5, { turn: Math.PI / 2 });
-  for (const [tx, tz] of [[-24, 13.5], [-2, 14], [17, 13.5], [31, 13]]) b.tree("appleTree", tx, tz, 1, false);
-  for (const [tx, tz] of [[-12, 18], [26, 19], [8, 20]]) b.tree("pineTree", tx, tz, 1, false);
+  for (const [tx, tz] of [[-24, 13.5], [-2, 14], [10.5, 13.5], [45.5, 15]]) b.tree("appleTree", tx, tz, 1, false);
+  for (const [tx, tz] of [[-12, 18], [46.5, 21], [8, 20]]) b.tree("pineTree", tx, tz, 1, false);
 }
 
 /**
@@ -768,7 +956,8 @@ function buildEdges(b: Builder): void {
 function addGrass(root: Object3D, rand: () => number): GrassField {
   const bare = [
     rect(-62, 62, -4.2, 2.8), ...OPEN.slice(1, 7), rect(-28.5, -14, -14.7, -12.1),
-    rect(TAVERN_DOOR.x - 0.8, TAVERN_DOOR.x + 0.8, YARD.minZ, YARD.maxZ),
+    rect(TAVERN_DOOR.x - 0.8, TAVERN_DOOR.x + 0.8, YARD.minZ, TAVERN_DOOR.z),
+    rect(HOUSE.minX - 0.3, HOUSE.maxX + 0.3, TAVERN_FRONT_Z - 0.2, HOUSE.maxZ + 0.3),
     ...Object.values(BUILDINGS).map((h) => rect(h.x - h.w / 2, h.x + h.w / 2, h.front - h.d, h.front)),
   ];
   const field = new GrassField(plantGrass(rect(-62, 62, -30, 20), bare, rand));

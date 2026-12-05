@@ -52,6 +52,68 @@ def _yup(a):
     return np.stack([a[:, 0], a[:, 2], -a[:, 1]], axis=1).astype(np.float32)
 
 
+#: The file's version: 2 adds each piece's `twins` (points sharing a spot, told apart by their neighbours). A game
+#: reading version 1 ignores them and is as before.
+VERSION = 2
+#: Points this near (metres) are at one spot.
+SPOT = 2e-6
+
+
+def _twins(basis):
+    """Groups of points at one spot: each point with every other within SPOT of it (the game's own reach for finding
+    a point, facekeys.ts NEAR), joined through any they share."""
+    from mathutils.kdtree import KDTree
+    tree = KDTree(len(basis))
+    for i, p in enumerate(basis):
+        tree.insert(p.tolist(), i)
+    tree.balance()
+    group = list(range(len(basis)))
+
+    def root(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+
+    for i, p in enumerate(basis):
+        for _co, j, _d in tree.find_range(p.tolist(), SPOT):
+            if j != i:
+                group[root(i)] = root(j)
+    spots = {}
+    for i in range(len(basis)):
+        spots.setdefault(root(i), []).append(i)
+    return [g for g in spots.values() if len(g) > 1]
+
+
+def _twins_entry(obj, basis, points, groups):
+    """For each written point that shares its spot: its index in the file's points, and where its neighbours sit (Y-up),
+    as {points, first, near}: point k's neighbours are near[first[k]:first[k + 1]]."""
+    if not groups:
+        return None
+    index = {int(v): k for k, v in enumerate(points)}
+    links = {}
+    for e in obj.data.edges:
+        a, b = e.vertices
+        links.setdefault(a, []).append(b)
+        links.setdefault(b, []).append(a)
+    who, first, near = [], [0], []
+    for g in groups:
+        for i in g:
+            if i not in index:
+                continue
+            who.append(index[i])
+            ring = links.get(i, [])
+            near.extend(basis[ring].tolist())
+            first.append(first[-1] + len(ring))
+    if not who:
+        return None
+    return {
+        "points": _b64(np.array(who, np.uint32)),
+        "first": _b64(np.array(first, np.uint32)),
+        "near": _b64(_yup(np.array(near, np.float32).reshape(-1, 3))),
+    }
+
+
 def write(path=None):
     """Writes every piece's keys to the game's face keys file. Returns a summary."""
     path = path or face_json_path()
@@ -82,13 +144,23 @@ def write(path=None):
         if not moves:
             continue
         points = np.unique(np.concatenate([m for m, _ in moves.values()]))
+        # Points at one spot (twins): all of them go in, moved or not, with who each one's neighbours are, so the game
+        # can tell them apart (it finds points by where they sit).
+        groups = _twins(basis)
+        if groups:
+            have = set(points.tolist())
+            extra = {i for g in groups if have.intersection(g) for i in g}
+            points = np.unique(np.concatenate([points, np.array(sorted(extra), dtype=points.dtype)]))
         keys = {}
         for name, (moved, delta) in moves.items():
             keys[name] = {"points": _b64(np.searchsorted(points, moved).astype(np.uint32)), "deltas": _b64(_yup(delta))}
         objects[source] = {"rest": _b64(_yup(basis[points])), "keys": keys}
+        twins = _twins_entry(obj, basis, points, groups)
+        if twins:
+            objects[source]["twins"] = twins
         summary.append(f"{source}: {len(keys)} keys, {len(points)} points")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "names": names, "objects": objects}, f)
+        json.dump({"version": VERSION, "names": names, "objects": objects}, f)
     return {"path": path, "objects": summary, "kb": os.path.getsize(path) // 1024}
 
 

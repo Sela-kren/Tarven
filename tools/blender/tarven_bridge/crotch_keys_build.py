@@ -1,14 +1,21 @@
 """Builds art/female_crotch_keys.blend: her hips and upper thighs from the master, legs open, with her vulva's and
 anus's eight shape keys (crotch_keys.KEY_NAMES), each started from a first shape for the user to sculpt from:
 
-  *_Open     the game's own opening (tools/bridge/crotchbake.preview.ts bakes it)
+  *_Open     her tunnels round a shaft (crotch_tunnel_bake.py bakes it from the master's PenetrateTunnel modifiers),
+             or the game's own opening (tools/bridge/crotchbake.preview.ts; before the tunnels, 2026-11-23)
   *_SpreadL  half of Open on her left side only, plus her left side pulled out sideways (a hand's pull); R mirrored
   *_Close    drawn in: the vulva's lips pressed towards the middle, the anus's rim gathered in and sunk
 
+  D:/blender/blender.exe -b art/female_master.blend --python tools/blender/tarven_bridge/crotch_tunnel_bake.py -- <bake.json>
   D:/blender/blender.exe -b art/female_master.blend --python tools/blender/tarven_bridge/crotch_keys_build.py -- <bake.json> [out.blend]
 
-It never writes over an existing keys file (the user's sculpting) unless FORCE=1 is set, and then backs it up first.
-Run on the master as the game has it: the GLB's points are where the keys file's Basis is.
+It never writes over an existing keys file (the user's sculpting) unless FORCE=1 is set, and then backs it up first
+(art/_backup). Run on the master as the game has it: the GLB's points are where the keys file's Basis is. The file
+gets its controls too (crotch_controls.py: the CrotchControls empty drives the eight keys and her legs' spread).
+
+No key moves a point that is also on a face outside the vulva and anus (her skin round them): the game moves only
+their own meshes, so such a move would tear them from her skin. Every first shape fades to nothing over FADE in from
+that edge (2026-12-05: the tunnels' Open moves reach the edge, and were cut there before).
 """
 import base64
 import heapq
@@ -36,13 +43,18 @@ KEEP_X = 0.24
 OVERLAYS = ("T_lingerie", "T_pubic")
 #: Her thighs turned out (degrees about Y), as the vulva and anus review files had them, so both are in sight.
 LEGS_OPEN = 25.0
-#: Every first shape fades to nothing over this far (metres) in from the edge of the keys' area.
+#: Every first shape fades to nothing over this far (metres) in from the edge of the keys' area; the tunnels' Open, which
+#: moves her whole vulva (the skin round it too, which the game can't move), over TUNNEL_FADE.
 FADE = 0.004
+TUNNEL_FADE = 0.008
 #: A point of the game's opening this far (metres) off its neighbours' mean move is a shard, not kept.
 SHARD = 0.0008
 #: How far along her skin (metres) from her slit and canal, and from her anus's rim and canal, the keys reach: all
 #: of it to the first, easing to nothing at the second. Her creases' folded skin lies further.
 VULVA_NEAR = (0.006, 0.013)
+#: The same for the tunnels' Open: its lips round the shaft reach a little further out (the wings of her vulva's grid,
+#: out over her groin, stay: the tunnels' "Lip spread" moves them with the skin under them, which the game can't move).
+TUNNEL_NEAR = (0.008, 0.016)
 ANUS_NEAR = (0.008, 0.016)
 #: Spread: the share of Open each side takes (both together open her this much), and the side's sideways pull.
 SPREAD_OPEN = 0.6
@@ -63,10 +75,13 @@ README = """Her vulva's and anus's shape keys (Tarven), four each:
   Vulva_SpreadL / Anus_SpreadL  her own LEFT side (-X) pulled open by a hand
   Vulva_SpreadR / Anus_SpreadR  her own RIGHT side (+X) pulled open by a hand. Both Spreads together = two hands.
 
-The game mixes them: set values in Tarven tab > Crotch keys (or Shape Keys) to see a mix, e.g. both Spreads at 1.
+The game mixes them. Here the CrotchControls empty drives them: its numbers (Object properties > Custom Properties,
+the sidebar's Controls tab, or Tarven tab > Crotch keys) set each key, in the game's ranges (Open 0-2, the rest 0-1),
+and Legs_Spread turns her thighs out (degrees; 25 as built, 0 her rest pose). The keys' own values are driven.
 
-- First shapes: Open is the game's old opening; each Spread is 0.6 of Open on its side plus a sideways pull; Close
-  presses the lips in and gathers the anus's rim. They're starting points: sculpt them.
+- First shapes: Open is her tunnels round a shaft (the master's Penetrate modifiers; Open 2 is the shaft all the way
+  in); each Spread is 0.6 of Open on its side plus a sideways pull; Close presses the lips in and gathers the anus's
+  rim. They're starting points: sculpt them.
 - To sculpt a key: Tarven tab > Crotch keys > the sculpt button next to it (pins it), then sculpt. Unpin to see mixes.
 - Her legs are open by the armature (thighs turned out). The keys are made on her as built, so sculpt as she is here.
 - Only the vulva's and anus's own faces can move (the game moves those meshes alone). The sculpt mask covers the rest:
@@ -223,15 +238,15 @@ def _tree(points):
     return tree
 
 
-def _fade(co, area):
-    """0 outside the area, rising to 1 FADE away from the nearest point outside it, measured straight (not along the
+def _fade(co, area, width=FADE):
+    """0 outside the area, rising to 1 `width` away from the nearest point outside it, measured straight (not along the
     mesh): layers of her skin folded together in her creases lie at one spot and must move as one."""
     fixed = np.nonzero(~area)[0]
     tree = _tree(co[fixed])
     out = np.zeros(len(co))
     for v in np.nonzero(area)[0]:
         out[v] = tree.find(co[v])[2]
-    return _smooth(0.0, FADE, np.minimum(out, FADE)) * area
+    return _smooth(0.0, width, np.minimum(out, width)) * area
 
 
 def _unshard(co, trusted, moves):
@@ -256,7 +271,7 @@ def _material_points(mesh, names):
     return np.array(sorted({v for p in mesh.polygons if p.material_index in wanted for v in p.vertices}), int)
 
 
-def _first_shapes(mesh, co, area, fade, baked):
+def _first_shapes(mesh, co, area, fade, baked, source=None):
     """Every key's first shape, (n, 3) moves in Blender's space, inside the area only."""
     n = len(co)
     x = co[:, 0]
@@ -270,21 +285,40 @@ def _first_shapes(mesh, co, area, fade, baked):
     slit_points = _material_points(mesh, ("T_vulva", "T_canal"))
     near_v = 1 - _smooth(VULVA_NEAR[0], VULVA_NEAR[1], _along(mesh, co, slit_points, VULVA_NEAR[1]))
     near_a = 1 - _smooth(ANUS_NEAR[0], ANUS_NEAR[1], _along(mesh, co, _material_points(mesh, ("T_anus",)), ANUS_NEAR[1]))
-    if "Vulva_Open" in baked:
+    if "Vulva_Open" in baked and source == "tunnels":
+        # The tunnels' own shape, lips and all (it is smooth, and was made for this tube), faded in from the edge.
+        wide = _fade(co, area, TUNNEL_FADE)
+        reach = 1 - _smooth(TUNNEL_NEAR[0], TUNNEL_NEAR[1], _along(mesh, co, slit_points, TUNNEL_NEAR[1]))
+        keys["Vulva_Open"] = (baked["Vulva_Open"] * (wide * reach * vulva)[:, None]).astype(np.float32)
+        print("crotch_keys_build: Vulva_Open (tunnels): the tunnels' shape, out to "
+              f"{TUNNEL_NEAR[1] * 1000:.0f} mm along her skin from the slit, faded in over {TUNNEL_FADE * 1000:.0f} mm "
+              "from the vulva's edge")
+    elif "Vulva_Open" in baked:
         moves = baked["Vulva_Open"].astype(np.float64)
         trusted = np.zeros(n, bool)
         trusted[slit_points] = True
-        trusted = _unshard(co, trusted, moves)
+        # The game's own opening shreds (shards are left out and filled); the tunnels' is smooth, and a tube's walls
+        # move apart (opposite ways a millimetre apart), which the shard test would take for shards.
+        if source != "tunnels":
+            trusted = _unshard(co, trusted, moves)
         # Free: inside the area (and the few points deep in her where it meets skin faces, which the game has always
         # moved), within reach of the slit; from the game's own moves on the slit to nothing at the reach's end.
         inner = movable & (np.linalg.norm(moves, axis=1) > 0.001)
         free = vulva & (area | inner) & ~trusted & (near_v > 0)
         filled = _harmonic(mesh, free, np.where(trusted[:, None], moves, 0.0))
         keys["Vulva_Open"] = (filled * np.where(trusted | inner, 1.0, near_v * fade)[:, None]).astype(np.float32)
-        print(f"crotch_keys_build: Vulva_Open: {int((slit_points.size - trusted.sum()))} of the slit's points' moves "
-              "left out as shards")
+        print(f"crotch_keys_build: Vulva_Open ({source or 'game'}): {int((slit_points.size - trusted.sum()))} of the "
+              "slit's points' moves left out as shards")
     if "Anus_Open" in baked:
-        keys["Anus_Open"] = baked["Anus_Open"].copy()
+        # Faded in from the edge of the anus's own faces, as the vulva's: the tunnel's move reaches her skin round it.
+        # The tunnel's from its mouth (its pucker, T_anus) out along her skin to ANUS_NEAR's end, over TUNNEL_FADE:
+        # the shaft's push reaches the skin round the disc, which the game can't move.
+        anus_fade = fade
+        if source == "tunnels":
+            mouth = _material_points(mesh, ("T_anus",))
+            reach = 1 - _smooth(ANUS_NEAR[0] * 0.5, ANUS_NEAR[1] * 0.75, _along(mesh, co, mouth, ANUS_NEAR[1]))
+            anus_fade = _fade(co, area, TUNNEL_FADE) * reach
+        keys["Anus_Open"] = (baked["Anus_Open"] * anus_fade[:, None]).astype(np.float32)
     # Which side each point is on: 1 on her left (-X), 0 on her right, a half on the middle line.
     left = _smooth(0.002, -0.002, x)
 
@@ -297,9 +331,11 @@ def _first_shapes(mesh, co, area, fade, baked):
     along = (co - middle) @ run
     half = np.abs(spread @ run).max()
     lengthwise = 1 - _smooth(0.7, 1.15, np.abs(along) / half)
+    near_s = 1 - _smooth(TUNNEL_NEAR[0], TUNNEL_NEAR[1], _along(mesh, co, slit_points, TUNNEL_NEAR[1]))
     for name, side, sign in (("Vulva_SpreadL", left, -1.0), ("Vulva_SpreadR", 1 - left, 1.0)):
         out = sign * x  # how far out on this side
-        pull = _smooth(0.0, 0.005, out) * (1 - _smooth(0.009, 0.016, out)) * lengthwise * near_v * fade * vulva
+        # Eased out over a wider band than it was (2026-12-05: 9-16 mm creased her outer lip as the pull ran out).
+        pull = _smooth(0.0, 0.005, out) * (1 - _smooth(0.008, 0.022, out)) * lengthwise * near_s * fade * vulva
         move = SPREAD_OPEN * keys["Vulva_Open"] * side[:, None]
         move[:, 0] += sign * VULVA_PULL * pull
         keys[name] = move
@@ -334,8 +370,13 @@ def _first_shapes(mesh, co, area, fade, baked):
     sink = (1 - _smooth(0.002, 0.015, r)) * near_a * fade * anus
     keys["Anus_Close"] = (-flat * (ANUS_GATHER * gather)[:, None] - np.outer(ANUS_SINK * sink, normal)).astype(np.float32)
 
+    # Only the points the game can move without tearing them from her skin (key_area, strict).
     for name in keys:
-        keys[name][~movable] = 0
+        cut = np.linalg.norm(keys[name][~area], axis=1)
+        if cut.size and cut.max() > 1e-6:
+            print(f"crotch_keys_build: {name}: {int((cut > 1e-6).sum())} moves on the edge left out (largest "
+                  f"{cut.max() * 1000:.2f} mm)")
+        keys[name][~area] = 0
     return keys
 
 
@@ -349,7 +390,7 @@ def main():
     if os.path.exists(out):
         if os.environ.get("FORCE") != "1":
             raise SystemExit(f"{out} exists (the user's sculpting): set FORCE=1 to replace it (it's backed up first)")
-        backups = os.path.join(core.repo_root(), "ref", "_sculpt_backups")
+        backups = os.path.join(core.repo_root(), "art", "_backup")
         os.makedirs(backups, exist_ok=True)
         shutil.copy2(out, os.path.join(backups, f"female_crotch_keys_{time.strftime('%Y%m%d_%H%M%S')}.blend"))
 
@@ -378,7 +419,8 @@ def main():
     mesh.name = "Crotch"
     bpy.ops.outliner.orphans_purge(do_recursive=True)
 
-    # Her legs open: the armature's thighs turned out.
+    # Her legs open: the armature's thighs turned out (each about its own Z, which lies along world Y), driven by the
+    # controls' Legs_Spread from here on (crotch_controls.py).
     arm = piece.modifiers.new("Armature", "ARMATURE")
     arm.object = rig
     for side, sign in (("L", 1), ("R", -1)):
@@ -388,6 +430,10 @@ def main():
         pb.matrix = (Matrix.Translation(head) @ Matrix.Rotation(math.radians(LEGS_OPEN * sign), 4, "Y")
                      @ Matrix.Translation(-head) @ pb.bone.matrix_local)
     bpy.context.view_layer.update()
+    for side in ("L", "R"):
+        q = rig.pose.bones[f"Female_Thigh_{side}"].rotation_quaternion
+        print(f"crotch_keys_build: Thigh_{side} turned {math.degrees(2 * math.acos(min(1.0, abs(q.w)))):.1f} deg about "
+              f"its own ({q.x:.3f}, {q.y:.3f}, {q.z:.3f})")
 
     n = len(mesh.vertices)
     co = np.empty(n * 3, np.float32)
@@ -401,7 +447,7 @@ def main():
         print(f"crotch_keys_build: {missing} baked points not found (master changed since the bake?)")
     for name, d in baked.items():
         print(f"crotch_keys_build: {name} baked, {int((np.linalg.norm(d, axis=1) > 1e-6).sum())} points")
-    keys = _first_shapes(mesh, co, area, fade, baked)
+    keys = _first_shapes(mesh, co, area, fade, baked, bake.get("source"))
 
     piece.shape_key_add(name="Basis", from_mix=False)
     report = []
@@ -420,6 +466,12 @@ def main():
 
     text = bpy.data.texts.get("README") or bpy.data.texts.new("README")
     text.from_string(README)
+    # Every key at rest, and the controls that drive them (and her legs) from here on.
+    for block in piece.data.shape_keys.key_blocks[1:]:
+        block.value = 0.0
+    import crotch_controls  # noqa: E402
+    for line in crotch_controls.add_controls(piece, rig, LEGS_OPEN):
+        report.append(line)
     bpy.context.view_layer.objects.active = piece
     piece.select_set(True)
     core.save_blend(out)
