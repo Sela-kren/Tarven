@@ -10,3 +10,8 @@ __pycache__/
 tools/refcompare/out/
 tools/refcompare/refs/*
 !tools/refcompare/refs/.gitkeep
+
+# Backups: the art/_backup folder and Blender's own save backups (.blend1, .blend2 ...)
+art/_backup/
+*.blend[0-9]
+*.bak
